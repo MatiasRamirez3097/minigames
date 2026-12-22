@@ -10,6 +10,7 @@ internet ni servidor.
 | **4 en línea** | las fichas caen; alineá cuatro | 7×6, 8×7, 9×7 |
 | **dots** | uní puntos; cerrar un cuadrado te lo da y volvés a jugar | 3×3 a 8×8 |
 | **buscaminas** (modo banderas) | tablero compartido por turnos: destapar una mina te la da y volvés a jugar; gana quien encuentra más de la mitad | 9×9, 12×12, 16×16 · fácil, media, difícil |
+| **rompemuros** (tiempo real) | cada uno defiende su borde con una paleta y un muro de ladrillos; si la bola entra por un hueco del muro es gol del rival. Los ladrillos del centro con punto blanco dan mejoras: paleta larga, bola extra, muro reparado, tiro rápido | 3, 5 o 7 goles · normal, rápida · mejoras sí/no |
 
 ## Jugar
 
@@ -23,6 +24,8 @@ Con Python 3.10+: `python main.py`.
 Controles: clic sobre el tablero (en tateti y 4 en línea también teclas `1`-`9`) ·
 `R` revancha · `M` volver a la lista de juegos (anfitrión) · `T` escribir en el chat ·
 `ESC` dos veces para salir. Quién empieza alterna en cada ronda.
+En el buscaminas, clic derecho pone una marca personal (solo la ves vos).
+En rompemuros: `←` `→` mueven la paleta y `↑` lanza la bola (cada uno se ve abajo).
 
 Las dos PCs tienen que usar la **misma versión**: si no, la sala avisa y no deja jugar.
 
@@ -52,12 +55,18 @@ una semilla aleatoria: así el buscaminas genera el mismo tablero en las dos PCs
 `move`, `rematch`, `menu`, `chat`, `bye`. Cada lado valida las jugadas del otro con la
 misma lógica.
 
+Rompemuros es en tiempo real: el anfitrión simula la física a 60 pasos por segundo y
+manda el estado (`state`) 30 veces por segundo; el invitado mueve su paleta localmente,
+manda su posición (`pad`) y el pedido de lanzar (`launch`), y dibuja interpolando
+entre estados.
+
 ## Código
 
 ```
 main.py         punto de entrada
 core/           net.py (TCP + descubrimiento UDP), fx.py (brillo y animaciones), theme.py
 hub/app.py      menú, conexión y sala
+hub/realtime.py motor de los juegos en tiempo real
 games/          base.py (interfaz común), un archivo por juego, icons.py
 tests/          tests de lógica de cada juego y de la red
 tools/          make_icon.py (genera el ícono)

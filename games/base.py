@@ -29,7 +29,7 @@ class Option:
 
 
 class GameSpec:
-    def __init__(self, id, name, blurb, logic, view, options=(), icon=None):
+    def __init__(self, id, name, blurb, logic, view, options=(), icon=None, realtime=False):
         self.id = id
         self.name = name
         self.blurb = blurb
@@ -37,6 +37,10 @@ class GameSpec:
         self.View = view
         self.options = list(options)
         self.icon = icon          # icon(canvas, size): dibujo chico para el selector
+        # Tiempo real: en vez de jugadas por turnos, el anfitrión simula con
+        # Logic.step() y manda Logic.snapshot(); el invitado hace Logic.load().
+        # La vista expone draw(balls, pads) y effects(events, name_of).
+        self.realtime = realtime
 
     def default_idx(self):
         return {o.key: o.default for o in self.options}

@@ -79,3 +79,27 @@ def minas(c, s):
                                   font=("Segoe UI", max(7, int(k * 0.42)), "bold"))
             else:
                 c.create_rectangle(*box, fill="#0c131d", outline="#172231")
+
+
+def rompemuros(c, s):
+    m = s * 0.12
+    k = (s - 2 * m) / 6
+    glow_lines(c, [(m - 2, m - 4, m - 2, s - m + 4), (s - m + 2, m - 4, s - m + 2, s - m + 4)],
+               GRID, 1.5, 0.55)
+    for i in range(6):                       # muros de cada lado, con un hueco
+        x = m + i * k
+        if i != 2:
+            c.create_rectangle(x + 1, m, x + k - 1, m + k * 0.3, fill=mix(BG, O, 0.3),
+                               outline=mix(BG, O, 0.8))
+        if i != 4:
+            c.create_rectangle(x + 1, s - m - k * 0.3, x + k - 1, s - m, fill=mix(BG, X, 0.3),
+                               outline=mix(BG, X, 0.8))
+    for r, row in enumerate(("011110", "110011")):   # ladrillos del centro
+        for i, ch in enumerate(row):
+            if ch == "1":
+                x, y = m + i * k, s / 2 - k * 0.55 + r * k * 0.6
+                c.create_rectangle(x + 2, y, x + k - 2, y + k * 0.45,
+                                   fill=mix(BG, GRID, 0.2), outline=mix(BG, GRID, 0.7))
+    glow_lines(c, [(s * 0.3, s - m - k * 1.1, s * 0.52, s - m - k * 1.1)], X, 2.5)
+    glow_lines(c, [(s * 0.5, m + k * 1.1, s * 0.72, m + k * 1.1)], O, 2.5)
+    glow_dot(c, s * 0.62, s * 0.66, s * 0.03, X)

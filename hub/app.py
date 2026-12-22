@@ -26,8 +26,9 @@ from core.theme import (BG, DIM, F_BIG, F_KEY, F_LOG, F_NAME, F_OPT, F_SCORE,
                         F_SMALL, F_SUB, F_TEXT, F_TITLE, FAINT, P_COLOR, TEXT,
                         UI, WARN, spaced)
 from games import BY_ID, GAMES
+from hub.realtime import ARROWS, Runner
 
-VERSION = "3.0"
+VERSION = "4.0"
 GAME_W, GAME_H = 540, 405
 
 
@@ -66,6 +67,7 @@ class App:
         self.found = {}          # (nombre, puerto) -> info
         self.conn = None
         self.view = None
+        self.runner = None       # motor de la partida en tiempo real, si hay una
 
         self.status_text_label = None
         self.status_dot = None
@@ -75,6 +77,8 @@ class App:
         self.container.pack(fill="both", expand=True, padx=36, pady=24)
 
         self.root.bind("<Key>", self._on_key)
+        self.root.bind("<KeyRelease>", self._on_key_release)
+        self.root.bind("<FocusOut>", lambda e: self.runner and self.runner.release_all())
         self.root.protocol("WM_DELETE_WINDOW", self.quit)
         self.root.after(50, self._poll)
         self.root.after(40, self._pulse)
@@ -98,6 +102,12 @@ class App:
         self.status_text_label = None
         self.status_dot = None
         self.view = None
+        self._stop_runner()
+
+    def _stop_runner(self):
+        if self.runner is not None:
+            self.runner.stop()
+            self.runner = None
 
     def column(self, parent=None, rely=0.5):
         """Columna centrada para las pantallas de menú."""
@@ -176,8 +186,13 @@ class App:
 
     def _on_key(self, event):
         if isinstance(event.widget, tk.Entry):
+            if self.runner is not None:
+                self.runner.release_all()
             if event.keysym == "Escape" and self.state == "sala":
                 self.root.focus_set()
+            return
+        if self.runner is not None and event.keysym in ARROWS:
+            self.runner.key(event.keysym, True)
             return
         if self.view is not None and event.char and self.view.key(event.char):
             return
@@ -191,6 +206,10 @@ class App:
         action = self.keymap.get(key)
         if action:
             action()
+
+    def _on_key_release(self, event):
+        if self.runner is not None and event.keysym in ARROWS:
+            self.runner.key(event.keysym, False)
 
     def _teardown(self):
         """Cierra todo lo de red que esté activo."""
@@ -617,10 +636,13 @@ class App:
         self.hint_label.pack(pady=(2, 0))
         self.keymap["r"] = self.request_rematch
         self.keymap["m"] = self.host_menu
+        if spec.realtime:
+            self.runner = Runner(self, self.logic, self.view, self.me, self.is_host, self.conn)
 
         opts = spec.describe(idx)
+        who = "" if spec.realtime else f"  ·  empieza {self.pname(starter)}"
         self.log_line(f"{spec.name}{'  ·  ' + opts if opts else ''}  ·  ronda {self.rounds[spec.id]}"
-                      f"  ·  empieza {self.pname(starter)}", "dim")
+                      + who, "dim")
         self.refresh()
         self.root.focus_set()
 
@@ -653,7 +675,9 @@ class App:
                 hint = "R revancha"
             self.hint_label.configure(text=hint + menu_hint + "   ·   esc salir")
         else:
-            if lg.turn == me:
+            if self.spec.realtime:
+                self.set_status("a jugar", P_COLOR[me])
+            elif lg.turn == me:
                 self.set_status("tu turno", P_COLOR[me])
             else:
                 self.set_status(f"turno de {self.pname(opp)}", P_COLOR[opp])
@@ -682,6 +706,18 @@ class App:
                 who = "ganaste la ronda" if lg.winner == self.me else f"{self.pname(lg.winner)} gana la ronda"
                 self.log_line(who, f"p{lg.winner}")
         self.refresh()
+
+    # ---------------------------------------------------- partida en tiempo real
+
+    def on_realtime_events(self, events):
+        for ev in events:
+            if isinstance(ev, list) and len(ev) == 3 and ev[0] == "goal" and ev[1] in (0, 1):
+                scorer = ev[1]
+                who = "gol tuyo" if scorer == self.me else f"gol de {self.pname(scorer)}"
+                self.log_line(who, f"p{scorer}")
+
+    def on_realtime_progress(self):
+        self._after_move()
 
     def request_rematch(self):
         if (self.mode != "game" or not self.ready or self.peer_gone
@@ -749,6 +785,15 @@ class App:
                 self._after_move()
             else:
                 self.log_line(f"jugada inválida recibida ({move!r}), ignorada", "err")
+        elif kind in ("state", "pad", "launch"):
+            if self.mode != "game" or self.runner is None:
+                return
+            if kind == "state" and isinstance(msg.get("s"), dict):
+                self.runner.on_state(msg["s"])
+            elif kind == "pad":
+                self.runner.on_pad(msg.get("x"))
+            elif kind == "launch":
+                self.runner.on_launch()
         elif kind == "rematch":
             if self.mode == "game" and self.logic.over and not self.opp_rematch:
                 self.opp_rematch = True
@@ -773,6 +818,9 @@ class App:
             self.conn.close()
             self.conn = None
         self.log_line(reason, "err")
+        if self.runner is not None:
+            self.runner.stop()
+            self.runner.conn = None
         if self.mode == "game":
             self.view.set_enabled(False)
             self.refresh()
