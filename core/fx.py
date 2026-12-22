@@ -77,7 +77,7 @@ def glow_circle(c, cx, cy, r, color, width=3, strength=1.0, tags=()):
 def glow_dot(c, x, y, r, color, strength=1.0, tags=()):
     """Punto luminoso (para los vértices de Dots, minas, etc.)."""
     s = strength
-    for k, rr in ((0.08, r * 4), (0.18, r * 2.6), (0.45, r * 1.6)):
+    for k, rr in ((0.16, r * 2.2), (0.45, r * 1.5)):
         col = mix(BG, color, k * s)
         c.create_oval(x - rr, y - rr, x + rr, y + rr, fill=col, outline="", tags=tags)
     col = mix(BG, mix(color, "#ffffff", 0.5), min(1.0, s))
@@ -193,8 +193,9 @@ class Effects:
                 continue
             alive.append(rp)
             r = r0 + (r1 - r0) * ease_out(t)
-            # Anillo sin halo: no tapa lo que hay debajo.
-            col = mix(BG, color, strength * (1 - t))
+            # Anillo sin halo. Se apaga hacia un tono tenue de su color y no hacia el
+            # fondo: sin transparencias, un anillo casi negro se vería sobre zonas claras.
+            col = mix(BG, color, 0.22 + (strength - 0.22) * (1 - t))
             c.create_oval(x - r, y - r, x + r, y + r, outline=col, width=1.5, tags="fx")
         self.ripples = alive
 
