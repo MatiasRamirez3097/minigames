@@ -84,6 +84,7 @@ class GameView:
     """Canvas del juego. La sesión llama a moved() con cada jugada aplicada."""
 
     animated = False   # True si el juego se redibuja entero en cada cuadro
+    ambient = 22       # partículas de polvo de fondo (0 en tableros que llenan el canvas)
 
     def __init__(self, parent, logic, me, on_move, width, height):
         self.logic = logic
@@ -95,7 +96,8 @@ class GameView:
         self.canvas.bind("<Motion>", lambda e: self.hover_at(e.x, e.y))
         self.canvas.bind("<Leave>", lambda e: self.hover_at(None, None))
         self.canvas.bind("<Button-1>", lambda e: self.click_at(e.x, e.y))
-        self.fx = Effects(self.canvas, on_frame=self.on_frame if self.animated else None)
+        self.fx = Effects(self.canvas, ambient=self.ambient,
+                          on_frame=self.on_frame if self.animated else None)
 
     def interactive(self):
         return self.enabled and not self.logic.over and self.logic.turn == self.me

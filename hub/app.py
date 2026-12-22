@@ -546,19 +546,19 @@ class App:
                 tk.Label(row, text=spec.name, fg=color, bg=BG, font=F_OPT).pack(side="left")
             record = f"   {sc[self.me]} · {sc[self.opp]}" if sum(sc) else ""
             tk.Label(row, text=record, fg=DIM, bg=BG, font=F_SMALL).pack(side="left")
-            sub = tk.Frame(games_box, bg=BG)
-            sub.pack(anchor="w")
-            tk.Label(sub, text="", bg=BG, font=F_KEY, width=6).pack(side="left")
-            tk.Label(sub, text=spec.blurb, fg=FAINT if not selected else DIM, bg=BG,
-                     font=F_SMALL).pack(side="left")
 
         if not self.is_host:
             self.status_row(col, pady=(26, 0))
             self.set_status("esperando", TEXT)
             return
 
+        sub = tk.Frame(col, bg=BG)
+        sub.pack(anchor="w", pady=(14, 0))
+        tk.Label(sub, text="", bg=BG, font=F_KEY, width=6).pack(side="left")
+        tk.Label(sub, text=self.spec.blurb, fg=DIM, bg=BG, font=F_SMALL).pack(side="left")
+
         opts = tk.Frame(col, bg=BG)
-        opts.pack(anchor="w", pady=(22, 0))
+        opts.pack(anchor="w", pady=(10, 0))
         idx = self.opt_idx[self.spec.id]
         for key, opt in zip("zxc", self.spec.options):
             value = opt.choices[idx[opt.key]][0]
@@ -566,7 +566,7 @@ class App:
                               anchor="w", pady=1)
             tk.Label(row, text=f"   {opt.label}", fg=DIM, bg=BG, font=F_SMALL).pack(side="left")
         self.button(col, "enter", "jugar", lambda: self.host_start(self.spec),
-                    anchor="w", color=P_COLOR[self.me], pady=(22, 0))
+                    anchor="w", color=P_COLOR[self.me], pady=(18, 0))
 
     def _select_game(self, spec):
         if self.spec is spec:

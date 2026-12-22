@@ -119,6 +119,7 @@ class Effects:
         self.particles = []
         self.anims = []
         self.motes = [self._mote(random.uniform(0, self.h)) for _ in range(ambient)]
+        self._fx_drawn = False
         self._last = time.monotonic()
         self._tick()
 
@@ -151,18 +152,30 @@ class Effects:
                 "vy": random.uniform(4, 12), "phase": random.uniform(0, 6.28),
                 "r": random.choice((1, 1, 1.5, 2))}
 
+    def busy(self):
+        return bool(self.on_frame or self.motes or self.ripples or self.particles
+                    or self.anims or self._fx_drawn)
+
     def _tick(self):
         try:
             if not self.c.winfo_exists():
                 return
         except tk.TclError:
             return  # la ventana se cerró
-        # Se reprograma antes de dibujar: un error en un cuadro no congela la animación.
-        self.c.after(self.FRAME_MS, self._tick)
+        start = time.perf_counter()
         try:
-            self._frame()
+            if self.busy():
+                self._frame()
         except tk.TclError:
             pass
+        finally:
+            # El próximo cuadro se programa recién al terminar este, descontando lo que
+            # tardó: si un cuadro es lento no se acumula atraso ni se satura la CPU.
+            spent = int((time.perf_counter() - start) * 1000)
+            try:
+                self.c.after(max(8, self.FRAME_MS - spent), self._tick)
+            except tk.TclError:
+                pass
 
     def _frame(self):
         c = self.c
@@ -173,6 +186,9 @@ class Effects:
         if self.on_frame:
             self.on_frame(now)
 
+        if not self.motes:
+            self._frame_fx(now)
+            return
         c.delete("amb")
         for m in self.motes:
             m["y"] -= m["vy"] * dt
@@ -183,7 +199,10 @@ class Effects:
             c.create_oval(m["x"] - r, m["y"] - r, m["x"] + r, m["y"] + r,
                           fill=col, outline="", tags="amb")
         c.tag_lower("amb")
+        self._frame_fx(now)
 
+    def _frame_fx(self, now):
+        c = self.c
         c.delete("fx")
         alive = []
         for rp in self.ripples:
@@ -216,3 +235,6 @@ class Effects:
             r = 1.8 * (1 - k) + 0.6
             c.create_oval(x - r, y - r, x + r, y + r, fill=col, outline="", tags="fx")
         self.particles = alive
+        # Recordar si quedó algo dibujado, para borrarlo en el próximo cuadro aunque
+        # ya no haya efectos activos.
+        self._fx_drawn = bool(self.ripples or self.anims or self.particles)
