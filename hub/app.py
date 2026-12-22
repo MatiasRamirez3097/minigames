@@ -529,8 +529,15 @@ class App:
         else:
             self.title(col, f"{self.pname(self.opp)} está eligiendo", P_COLOR[self.opp])
 
-        games_box = tk.Frame(col, bg=BG)
-        games_box.pack(anchor="w")
+        top = tk.Frame(col, bg=BG)
+        top.pack(anchor="w")
+        games_box = tk.Frame(top, bg=BG)
+        games_box.pack(side="left", anchor="n")
+        if self.is_host and self.spec.icon:
+            size = 120
+            preview = tk.Canvas(top, width=size, height=size, bg=BG, highlightthickness=0)
+            preview.pack(side="left", anchor="n", padx=(36, 0), pady=(8, 0))
+            self.spec.icon(preview, size)
         for n, spec in enumerate(GAMES, start=1):
             sc = self.scores[spec.id]
             selected = self.is_host and spec is self.spec

@@ -1,0 +1,81 @@
+"""Íconos de luz de cada juego para el selector de la sala."""
+
+from core.fx import glow_arc, glow_circle, glow_dot, glow_lines, mix
+from core.theme import BG, GRID, P_COLOR
+
+X, O = P_COLOR
+
+
+def tateti(c, s):
+    m, k = s * 0.14, (s - s * 0.28) / 3
+    lines = []
+    for i in (1, 2):
+        p = m + i * k
+        lines += [(p, m, p, s - m), (m, p, s - m, p)]
+    glow_lines(c, lines, GRID, 1.5, 0.6)
+    cx, cy, d = m + k / 2, m + k / 2, k * 0.22
+    glow_lines(c, [(cx - d, cy - d, cx + d, cy + d), (cx + d, cy - d, cx - d, cy + d)], X, 2)
+    glow_arc(c, m + k * 1.5, m + k * 1.5, k * 0.24, 90, -359.9, O, 2)
+    cx = cy = m + k * 2.5
+    glow_lines(c, [(cx - d, cy - d, cx + d, cy + d), (cx + d, cy - d, cx - d, cy + d)], X, 2)
+
+
+def cuatro(c, s):
+    m = s * 0.14
+    cols, rows = 4, 4
+    k = (s - 2 * m) / cols
+    glow_lines(c, [(m - 3, m, m - 3, s - m + 3), (s - m + 3, m, s - m + 3, s - m + 3),
+                   (m - 3, s - m + 3, s - m + 3, s - m + 3)], GRID, 1.5, 0.55)
+    discs = {(3, 0): O, (3, 1): X, (3, 2): X, (2, 1): O, (2, 2): X, (1, 2): O, (3, 3): O}
+    for r in range(rows):
+        for col in range(cols):
+            cx, cy = m + (col + 0.5) * k, m + (r + 0.5) * k
+            rr = k * 0.32
+            color = discs.get((r, col))
+            if color:
+                c.create_oval(cx - rr, cy - rr, cx + rr, cy + rr, fill=mix(BG, color, 0.16),
+                              outline="")
+                glow_circle(c, cx, cy, rr, color, 1.5)
+            else:
+                c.create_oval(cx - rr, cy - rr, cx + rr, cy + rr, outline=mix(BG, GRID, 0.14))
+
+
+def dots(c, s):
+    m, n = s * 0.16, 3
+    k = (s - 2 * m) / n
+    pt = lambda r, col: (m + col * k, m + r * k)
+    c.create_rectangle(*pt(0, 0), *pt(1, 1), fill=mix(BG, X, 0.14), outline="")
+    c.create_rectangle(*pt(1, 1), *pt(2, 2), fill=mix(BG, O, 0.14), outline="")
+    glow_lines(c, [(*pt(0, 0), *pt(0, 1)), (*pt(1, 0), *pt(1, 1)), (*pt(0, 0), *pt(1, 0)),
+                   (*pt(0, 1), *pt(1, 1)), (*pt(0, 2), *pt(0, 3))], X, 1.5, 0.9)
+    glow_lines(c, [(*pt(1, 1), *pt(1, 2)), (*pt(2, 1), *pt(2, 2)), (*pt(1, 2), *pt(2, 2)),
+                   (*pt(2, 1), *pt(1, 1)), (*pt(3, 0), *pt(3, 1)), (*pt(2, 3), *pt(3, 3))],
+               O, 1.5, 0.9)
+    for r in range(n + 1):
+        for col in range(n + 1):
+            glow_dot(c, *pt(r, col), 2, GRID, 0.8)
+
+
+def minas(c, s):
+    m, n = s * 0.12, 5
+    k = (s - 2 * m) / n
+    opened = {(0, 0): 1, (0, 1): 1, (1, 0): 2, (1, 1): None, (2, 0): None, (2, 1): 3,
+              (3, 0): 1, (0, 3): 2, (4, 4): 1, (4, 3): None}
+    mines = {(1, 2): X, (3, 2): O, (2, 4): X}
+    colors = {1: "#6fb6ff", 2: "#6be3a4", 3: "#ffcf6b"}
+    for r in range(n):
+        for col in range(n):
+            x, y = m + col * k, m + r * k
+            box = (x + 1, y + 1, x + k - 1, y + k - 1)
+            if (r, col) in mines:
+                color = mines[(r, col)]
+                c.create_rectangle(*box, fill=mix(BG, color, 0.16), outline="")
+                glow_dot(c, x + k / 2, y + k / 2, k * 0.14, color)
+            elif (r, col) in opened:
+                c.create_rectangle(*box, fill="#070a11", outline="")
+                v = opened[(r, col)]
+                if v:
+                    c.create_text(x + k / 2, y + k / 2, text=str(v), fill=colors[v],
+                                  font=("Segoe UI", max(7, int(k * 0.42)), "bold"))
+            else:
+                c.create_rectangle(*box, fill="#0c131d", outline="#172231")

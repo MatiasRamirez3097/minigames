@@ -1,4 +1,4 @@
-# Genera dist\tateti.exe: un solo archivo que ya trae Python adentro.
+# Genera dist\minijuegos.exe: un solo archivo que ya trae Python adentro.
 # Uso:  powershell -ExecutionPolicy Bypass -File build.ps1
 
 $ErrorActionPreference = "Stop"
@@ -14,11 +14,11 @@ if (-not (Test-Path .venv)) {
 .\.venv\Scripts\pyinstaller `
     --noconfirm --clean `
     --onefile --windowed `
-    --name tateti `
+    --name minijuegos `
     --icon assets\icon.ico `
     --add-data "assets\icon.png;assets" `
     main.py
 
 if ($LASTEXITCODE -ne 0) { throw "PyInstaller falló" }
 Write-Host ""
-Write-Host "listo: $PSScriptRoot\dist\tateti.exe"
+Write-Host "listo: $PSScriptRoot\dist\minijuegos.exe"

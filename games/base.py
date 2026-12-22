@@ -29,13 +29,14 @@ class Option:
 
 
 class GameSpec:
-    def __init__(self, id, name, blurb, logic, view, options=()):
+    def __init__(self, id, name, blurb, logic, view, options=(), icon=None):
         self.id = id
         self.name = name
         self.blurb = blurb
         self.Logic = logic
         self.View = view
         self.options = list(options)
+        self.icon = icon          # icon(canvas, size): dibujo chico para el selector
 
     def default_idx(self):
         return {o.key: o.default for o in self.options}

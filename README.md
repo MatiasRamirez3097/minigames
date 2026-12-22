@@ -1,31 +1,38 @@
-# tateti-p2p
+# minijuegos LAN
 
-Tateti para dos jugadores en la misma red LAN, con estética minimalista de líneas de luz.
-Python puro (solo librería estándar), no necesita internet ni servidor.
+Centro de minijuegos para dos jugadores en la misma red LAN, con estética
+minimalista de líneas de luz. Python puro (solo librería estándar): no necesita
+internet ni servidor.
+
+| Juego | Reglas | Opciones |
+|---|---|---|
+| **tateti** | tres en línea en 3×3 | — |
+| **4 en línea** | las fichas caen; alineá cuatro | 7×6, 8×7, 9×7 |
+| **dots** | uní puntos; cerrar un cuadrado te lo da y volvés a jugar | 3×3 a 8×8 |
+| **buscaminas** (modo banderas) | tablero compartido por turnos: destapar una mina te la da y volvés a jugar; gana quien encuentra más de la mitad | 9×9, 12×12, 16×16 · fácil, media, difícil |
 
 ## Jugar
 
-En las dos PCs (necesitan Python 3.10+):
+Con el ejecutable (no hace falta tener Python): abrí `minijuegos.exe` en las dos PCs.
+Con Python 3.10+: `python main.py`.
 
-```
-python main.py
-```
+1. Una PC elige **crear sala** y muestra su IP.
+2. La otra elige **buscar en la red** (la sala aparece sola) o **conectar por IP**.
+3. En la sala, el anfitrión elige juego y opciones; se puede cambiar de juego sin reconectar.
 
-- **Anfitrión:** `[1] crear partida`. Juega con X y ve su IP en pantalla.
-- **Invitado:** `[2] buscar partidas en la LAN` y elige la partida, o `[3] conectar por IP`.
+Controles: clic sobre el tablero (en tateti y 4 en línea también teclas `1`-`9`) ·
+`R` revancha · `M` volver a la lista de juegos (anfitrión) · `T` escribir en el chat ·
+`ESC` dos veces para salir. Quién empieza alterna en cada ronda.
 
-Controles en partida: clic o teclas `1`-`9` · `T` chat · `R` revancha · `ESC` dos veces para salir.
-Quién empieza alterna en cada ronda.
+Las dos PCs tienen que usar la **misma versión**: si no, la sala avisa y no deja jugar.
 
 ## Ejecutable (.exe)
-
-Para jugar sin tener Python instalado:
 
 ```
 powershell -ExecutionPolicy Bypass -File build.ps1
 ```
 
-Genera `dist\tateti.exe` (~11 MB), un solo archivo que se copia a la otra PC y se abre con doble clic.
+Genera `dist\minijuegos.exe` (~11 MB), un solo archivo que se copia a la otra PC.
 Como no está firmado, Windows puede mostrar "Windows protegió su PC": hacé clic en
 **Más información → Ejecutar de todas formas**.
 
@@ -33,19 +40,31 @@ Como no está firmado, Windows puede mostrar "Windows protegió su PC": hacé cl
 
 | Puerto | Protocolo | Uso |
 |---|---|---|
-| 50505 | TCP | la partida (mensajes JSON, uno por línea) |
-| 50506 | UDP | anuncio de partidas por broadcast |
+| 50505 | TCP | la sala (mensajes JSON, uno por línea) |
+| 50506 | UDP | anuncio de salas por broadcast |
 
-La primera vez Windows puede pedir permiso de firewall para Python: permitilo en **redes privadas**.
-Si la búsqueda automática no encuentra la partida (algunas redes bloquean el broadcast), usá conexión por IP.
+La primera vez Windows puede pedir permiso de firewall: permitilo en **redes privadas**
+(y la red tiene que figurar como Privada, no Pública). Si la búsqueda automática no
+encuentra la sala (algunas redes bloquean el broadcast), usá conexión por IP.
 
-## Archivos
+Protocolo: `hello` (nombre y versión), `start` (el anfitrión manda juego, opciones y
+una semilla aleatoria: así el buscaminas genera el mismo tablero en las dos PCs),
+`move`, `rematch`, `menu`, `chat`, `bye`. Cada lado valida las jugadas del otro con la
+misma lógica.
 
-- `main.py`: punto de entrada
-- `game.py`: reglas del juego (tablero, turnos, victoria, marcador)
-- `net.py`: conexión TCP, descubrimiento UDP
-- `ui.py`: pantallas de la interfaz (tkinter)
-- `fx.py`: efectos visuales: brillo, tablero animado, partículas
+## Código
+
+```
+main.py         punto de entrada
+core/           net.py (TCP + descubrimiento UDP), fx.py (brillo y animaciones), theme.py
+hub/app.py      menú, conexión y sala
+games/          base.py (interfaz común), un archivo por juego, icons.py
+tests/          tests de lógica de cada juego y de la red
+tools/          make_icon.py (genera el ícono)
+```
+
+Agregar un juego: un archivo en `games/` con su `Logic`, su `View` y un `SPEC`,
+registrado en `games/__init__.py`.
 
 ## Tests
 
