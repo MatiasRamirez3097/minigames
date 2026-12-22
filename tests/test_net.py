@@ -4,7 +4,7 @@ import queue
 import socket
 import unittest
 
-import net
+from core import net
 
 
 def free_port():

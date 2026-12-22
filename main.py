@@ -1,4 +1,4 @@
-"""tateti-p2p: tateti para dos jugadores en la misma red LAN.
+"""Minijuegos LAN: tateti, 4 en línea, dots y buscaminas para dos jugadores en la misma red.
 
 Uso:  python main.py
 """
@@ -15,7 +15,7 @@ def main():
         except (AttributeError, OSError):
             pass
 
-    from ui import App
+    from hub.app import App
     App().run()
 
 

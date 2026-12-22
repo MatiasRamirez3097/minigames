@@ -1,42 +1,40 @@
-"""Interfaz minimalista de líneas de luz con tkinter."""
+"""Aplicación: menú, conexión y la sala donde se eligen y juegan los minijuegos.
+
+Protocolo (mensajes JSON, uno por línea):
+  hello  {name, version}                   ambos, al conectarse
+  start  {game, opts, seed, starter}       anfitrión → invitado: empieza una ronda
+  move   {move}                            jugada (el formato depende del juego)
+  rematch                                  pedir revancha (con los dos, el anfitrión manda start)
+  menu                                     anfitrión → invitado: volver al selector
+  chat   {text}
+  bye                                      salida voluntaria
+"""
 
 import math
 import os
 import queue
+import random
 import re
 import socket
 import sys
 import time
 import tkinter as tk
 
-import net
-from fx import BG, DIM, FAINT, GRID, MARK_COLOR, TEXT, WARN, X_COLOR, O_COLOR, BoardView, mix
-from game import Game
+from core import net
+from core.fx import mix
+from core.theme import (BG, DIM, F_BIG, F_KEY, F_LOG, F_NAME, F_OPT, F_SCORE,
+                        F_SMALL, F_SUB, F_TEXT, F_TITLE, FAINT, P_COLOR, TEXT,
+                        UI, WARN, spaced)
+from games import BY_ID, GAMES
 
-UI = "Segoe UI"
-F_TITLE = ("Segoe UI Light", 34)
-F_SUB = (UI, 9)
-F_TEXT = (UI, 11)
-F_OPT = ("Segoe UI Light", 15)
-F_KEY = (UI, 9)
-F_SMALL = (UI, 9)
-F_BIG = ("Segoe UI Light", 28)
-F_NAME = ("Segoe UI Semilight", 15)
-F_SCORE = ("Segoe UI Light", 26)
-F_LOG = (UI, 10)
-
-VERSION = "2.0"
-BOARD = 360
+VERSION = "3.0"
+GAME_W, GAME_H = 540, 440
 
 
 def resource(rel):
     """Ruta a un recurso, tanto corriendo el .py como dentro del .exe de PyInstaller."""
-    base = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
+    base = getattr(sys, "_MEIPASS", os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
     return os.path.join(base, rel)
-
-
-def spaced(text):
-    return "  ".join(text) if len(text) < 10 else " ".join(text)
 
 
 def clean_name(text):
@@ -47,10 +45,10 @@ def clean_name(text):
 class App:
     def __init__(self):
         self.root = tk.Tk()
-        self.root.title("tateti · lan")
+        self.root.title("minijuegos · lan")
         self.root.configure(bg=BG)
         self.root.geometry("1000x700")
-        self.root.minsize(960, 620)
+        self.root.minsize(960, 640)
         try:
             self._icon = tk.PhotoImage(file=resource(os.path.join("assets", "icon.png")))
             self.root.iconphoto(True, self._icon)
@@ -67,8 +65,7 @@ class App:
         self.discovery = None
         self.found = {}          # (nombre, puerto) -> info
         self.conn = None
-        self.game = None
-        self.board = None
+        self.view = None
 
         self.status_text_label = None
         self.status_dot = None
@@ -92,19 +89,20 @@ class App:
 
     # ------------------------------------------------------------ utilidades UI
 
-    def _clear(self, state):
-        for child in self.container.winfo_children():
+    def _clear(self, state, parent=None):
+        for child in (parent or self.container).winfo_children():
             child.destroy()
-        self.state = state
+        if parent is None:
+            self.state = state
         self.keymap = {}
         self.status_text_label = None
         self.status_dot = None
-        self.board = None
+        self.view = None
 
-    def column(self):
+    def column(self, parent=None, rely=0.5):
         """Columna centrada para las pantallas de menú."""
-        col = tk.Frame(self.container, bg=BG)
-        col.place(relx=0.5, rely=0.5, anchor="center")
+        col = tk.Frame(parent or self.container, bg=BG)
+        col.place(relx=0.5, rely=rely, anchor="center")
         return col
 
     def label(self, parent, text, color=TEXT, font=F_TEXT, anchor="center", **pack):
@@ -116,22 +114,22 @@ class App:
     def title(self, parent, text, color=TEXT):
         self.label(parent, spaced(text), color, F_SUB, pady=(0, 18))
 
-    def button(self, parent, key, text, command, anchor="center", **pack):
+    def button(self, parent, key, text, command, anchor="center", color=TEXT, **pack):
         """Opción: tecla tenue a la izquierda y texto; se ilumina al pasar el mouse."""
         row = tk.Frame(parent, bg=BG, cursor="hand2")
         row.pack(anchor=anchor, **pack)
-        key_lbl = tk.Label(row, text=key.upper(), fg=DIM, bg=BG, font=F_KEY, width=4)
+        key_lbl = tk.Label(row, text=key.upper(), fg=DIM, bg=BG, font=F_KEY, width=6)
         key_lbl.pack(side="left")
-        txt = tk.Label(row, text=text, fg=TEXT, bg=BG, font=F_OPT)
+        txt = tk.Label(row, text=text, fg=color, bg=BG, font=F_OPT)
         txt.pack(side="left")
 
         def on(_):
-            key_lbl.configure(fg=X_COLOR)
-            txt.configure(fg=mix(TEXT, "#ffffff", 0.6))
+            key_lbl.configure(fg=P_COLOR[0])
+            txt.configure(fg=mix(color, "#ffffff", 0.6))
 
         def off(_):
             key_lbl.configure(fg=DIM)
-            txt.configure(fg=TEXT)
+            txt.configure(fg=color)
 
         for w in (row, key_lbl, txt):
             w.bind("<Enter>", on)
@@ -144,13 +142,13 @@ class App:
         """Campo de texto minimalista: solo una línea debajo que se ilumina."""
         wrap = tk.Frame(parent, bg=BG)
         ent = tk.Entry(wrap, textvariable=var, width=width, font=font, fg=TEXT, bg=BG,
-                       insertbackground=X_COLOR, relief="flat", highlightthickness=0,
-                       justify=justify, selectbackground=mix(BG, X_COLOR, 0.4),
+                       insertbackground=P_COLOR[0], relief="flat", highlightthickness=0,
+                       justify=justify, selectbackground=mix(BG, P_COLOR[0], 0.4),
                        selectforeground="#ffffff")
         ent.pack(fill="x")
         line = tk.Frame(wrap, bg=DIM, height=1)
         line.pack(fill="x", pady=(2, 0))
-        ent.bind("<FocusIn>", lambda e: line.configure(bg=X_COLOR), add="+")
+        ent.bind("<FocusIn>", lambda e: line.configure(bg=P_COLOR[0]), add="+")
         ent.bind("<FocusOut>", lambda e: line.configure(bg=DIM), add="+")
         return wrap, ent
 
@@ -178,12 +176,16 @@ class App:
 
     def _on_key(self, event):
         if isinstance(event.widget, tk.Entry):
-            if event.keysym == "Escape" and self.state == "game":
-                self.board.canvas.focus_set()
+            if event.keysym == "Escape" and self.state == "sala":
+                self.root.focus_set()
+            return
+        if self.view is not None and event.char and self.view.key(event.char):
             return
         key = event.keysym.lower()
         if key == "escape":
             key = "esc"
+        elif key == "return":
+            key = "enter"
         elif event.char and event.char.isdigit():
             key = event.char
         action = self.keymap.get(key)
@@ -213,9 +215,9 @@ class App:
         self._clear("menu")
         col = self.column()
 
-        logo = _DemoBoard(col)
-        logo.view.canvas.pack(pady=(0, 2))
-        self.label(col, "tateti", mix(TEXT, "#ffffff", 0.4), F_TITLE)
+        from games.tateti import Logic as DemoLogic, View as DemoView
+        _Demo(col, DemoLogic, DemoView).view.canvas.pack(pady=(0, 2))
+        self.label(col, "minijuegos", mix(TEXT, "#ffffff", 0.4), F_TITLE)
         self.label(col, spaced("lan · p2p"), DIM, F_SUB, pady=(0, 22))
 
         self.label(col, "tu nombre", DIM, F_SMALL)
@@ -225,7 +227,7 @@ class App:
 
         opts = tk.Frame(col, bg=BG)
         opts.pack()
-        self.button(opts, "1", "crear partida", self.start_host, anchor="w", pady=3)
+        self.button(opts, "1", "crear sala", self.start_host, anchor="w", pady=3)
         self.button(opts, "2", "buscar en la red", self.show_lobby, anchor="w", pady=3)
         self.button(opts, "3", "conectar por IP", self.show_manual, anchor="w", pady=3)
         self.button(opts, "q", "salir", self.quit, anchor="w", pady=3)
@@ -250,27 +252,26 @@ class App:
             self.pending = net.Host(name, self.events)
         except OSError as exc:
             self.title(col, "error", WARN)
-            self.label(col, "no se pudo abrir la partida", TEXT, F_OPT)
+            self.label(col, "no se pudo abrir la sala", TEXT, F_OPT)
             self.label(col, str(exc), DIM, F_SMALL, pady=(4, 2))
-            self.label(col, f"¿hay otra partida abierta en esta PC? (puerto {net.TCP_PORT})",
+            self.label(col, f"¿hay otra sala abierta en esta PC? (puerto {net.TCP_PORT})",
                        DIM, F_SMALL, pady=(0, 28))
             self.button(col, "esc", "volver", self.to_menu)
             return
 
-        self.title(col, "anfitrión", X_COLOR)
+        self.title(col, "anfitrión", P_COLOR[0])
         self.label(col, "tu oponente se conecta a", DIM, F_TEXT)
         ips = net.local_ips()
         if ips:
             for ip in ips:
-                self.label(col, ip, X_COLOR, F_BIG, pady=(4, 0))
+                self.label(col, ip, P_COLOR[0], F_BIG, pady=(4, 0))
         else:
             self.label(col, "no se detectó ninguna red", WARN, F_OPT)
         self.label(col, "o te encuentra buscando en la red", DIM, F_SMALL, pady=(6, 30))
         self.status_row(col, pady=(0, 30))
         self.set_status("esperando oponente", TEXT)
-        self.label(col, "jugás con  X", DIM, F_SMALL)
-        self.label(col, "si Windows pregunta por el firewall, permití Python en redes privadas",
-                   FAINT, F_SMALL, pady=(4, 26))
+        self.label(col, "si Windows pregunta por el firewall, permití el acceso en redes privadas",
+                   FAINT, F_SMALL, pady=(0, 26))
         self.button(col, "esc", "cancelar", self.to_menu)
 
     # ------------------------------------------------------------------ lobby
@@ -280,7 +281,7 @@ class App:
         self._clear("lobby")
         self.found = {}
         col = self.column()
-        self.title(col, "partidas en la red")
+        self.title(col, "salas en la red")
         try:
             self.discovery = net.Discovery(self.events)
         except OSError as exc:
@@ -374,7 +375,7 @@ class App:
         self._clear("connecting")
         col = self.column()
         self.title(col, "conectando")
-        self.label(col, ip, O_COLOR, F_BIG, pady=(0, 24))
+        self.label(col, ip, P_COLOR[1], F_BIG, pady=(0, 24))
         self.status_row(col, pady=(0, 28))
         self.set_status("esperando respuesta", TEXT)
         self.button(col, "esc", "cancelar", self.to_menu)
@@ -391,62 +392,53 @@ class App:
         self.button(opts, "2", "buscar en la red", self.show_lobby, anchor="w", pady=3)
         self.button(opts, "esc", "menú", self.to_menu, anchor="w", pady=3)
 
-    # ---------------------------------------------------------------- partida
+    # ------------------------------------------------------------------- sala
 
-    def start_game(self, conn, ip, is_host):
+    def open_sala(self, conn, ip, is_host):
         self.pending = None
         self.conn = conn
-        self.game = Game()
-        self.me = "X" if is_host else "O"
-        self.opp_mark = "O" if is_host else "X"
-        self.opp_name = "…"
-        self.opp_ip = ip
-        self.ready = False          # handshake completo
-        self.me_rematch = False
-        self.opp_rematch = False
+        self.is_host = is_host
+        self.me = 0 if is_host else 1
+        self.opp = 1 - self.me
+        self.names = ["…", "…"]
+        self.names[self.me] = self.my_name()
+        self.ready = False            # handshake completo
         self.peer_gone = False
         self.esc_armed_until = 0
-        self.hover = None
+        self.scores = {g.id: [0, 0, 0] for g in GAMES}   # victorias p0, p1, empates
+        self.rounds = {g.id: 0 for g in GAMES}
+        self.spec = GAMES[0]
+        self.opt_idx = {g.id: g.default_idx() for g in GAMES}
+        self.logic = None
+        self.mode = None              # "selector" o "game"
 
-        self._clear("game")
+        self._clear("sala")
 
-        # Encabezado: nombre · marcador · nombre
         head = tk.Frame(self.container, bg=BG)
         head.pack(fill="x")
-        self.me_label = tk.Label(head, text="", fg=MARK_COLOR[self.me], bg=BG, font=F_NAME)
-        self.me_label.pack(side="left")
-        self.opp_label = tk.Label(head, text="", fg=MARK_COLOR[self.opp_mark], bg=BG, font=F_NAME)
-        self.opp_label.pack(side="right")
+        self.me_label = tk.Label(head, text="", fg=P_COLOR[self.me], bg=BG, font=F_NAME)
+        self.me_label.pack(side="left", anchor="n")
+        self.opp_label = tk.Label(head, text="", fg=P_COLOR[self.opp], bg=BG, font=F_NAME)
+        self.opp_label.pack(side="right", anchor="n")
         mid = tk.Frame(head, bg=BG)
         mid.pack(side="top")
+        self.game_label = tk.Label(mid, text="", fg=DIM, bg=BG, font=F_SUB)
+        self.game_label.pack()
         self.score_label = tk.Label(mid, text="", fg=TEXT, bg=BG, font=F_SCORE)
         self.score_label.pack()
         self.round_label = tk.Label(mid, text="", fg=DIM, bg=BG, font=F_SMALL)
         self.round_label.pack()
 
         body = tk.Frame(self.container, bg=BG)
-        body.pack(fill="both", expand=True, pady=(10, 0))
+        body.pack(fill="both", expand=True, pady=(8, 0))
 
-        left = tk.Frame(body, bg=BG)
-        left.pack(side="left", anchor="n")
-        self.board = BoardView(left, BOARD, self._board_state)
-        cv = self.board.canvas
-        cv.configure(cursor="hand2")
-        cv.pack()
-        cv.bind("<Button-1>", self._on_board_click)
-        cv.bind("<Motion>", lambda e: self._set_hover(self.board.cell_at(e.x, e.y)))
-        cv.bind("<Leave>", lambda e: self._set_hover(None))
-        self.status_row(left, pady=(6, 2))
-        self.hint_label = tk.Label(left, text="", fg=DIM, bg=BG, font=F_SMALL,
-                                   wraplength=BOARD, justify="center")
-        self.hint_label.pack()
-
-        right = tk.Frame(body, bg=BG)
-        right.pack(side="left", fill="both", expand=True, padx=(36, 0), pady=(18, 0))
+        right = tk.Frame(body, bg=BG, width=330)
+        right.pack(side="right", fill="y")
+        right.pack_propagate(False)
         self.label(right, spaced("registro"), DIM, F_SUB, anchor="w", pady=(0, 8))
         # El chat se empaqueta abajo primero para que el registro no lo empuje fuera.
         self.chat_var = tk.StringVar()
-        wrap, chat = self.entry(right, self.chat_var, 30, justify="left", font=F_TEXT)
+        wrap, self.chat_entry = self.entry(right, self.chat_var, 30, justify="left", font=F_TEXT)
         wrap.pack(side="bottom", fill="x", pady=(0, 6))
         tk.Label(right, text="mensaje", fg=DIM, bg=BG, font=F_SMALL).pack(
             side="bottom", anchor="w", pady=(10, 0))
@@ -456,28 +448,34 @@ class App:
                            selectbackground=FAINT)
         self.log.pack(fill="both", expand=True)
         for tag, color in (("dim", DIM), ("faint", FAINT), ("sys", TEXT), ("err", WARN),
-                           ("X", X_COLOR), ("O", O_COLOR)):
+                           ("p0", P_COLOR[0]), ("p1", P_COLOR[1])):
             self.log.tag_configure(tag, foreground=color)
+        self.chat_entry.bind("<Return>", self._send_chat)
 
-        chat.bind("<Return>", self._send_chat)
-
-        for i in range(9):
-            self.keymap[str(i + 1)] = lambda i=i: self.try_move(i)
-        self.keymap["r"] = self.request_rematch
-        self.keymap["esc"] = self._esc_in_game
-        self.keymap["t"] = chat.focus_set
+        self.main = tk.Frame(body, bg=BG)
+        self.main.pack(side="left", fill="both", expand=True, padx=(0, 30))
 
         self.log_line(f"conectado con {ip}", "dim")
         self.conn.send("hello", name=self.my_name(), version=VERSION)
+        self._clear_main()
+        col = self.column(self.main, rely=0.4)
+        self.status_row(col)
         self.set_status("sincronizando", TEXT)
-        self.refresh()
-        cv.focus_set()
+        self._sala_keys()
+        self.refresh_header()
 
-    def _board_state(self):
-        g = self.game
-        my_turn = self.ready and not self.peer_gone and not g.over and g.turn == self.me
-        return {"game": g, "hover": self.hover if my_turn else None,
-                "hover_mark": self.me if my_turn else None}
+    def _sala_keys(self):
+        self.keymap["esc"] = self._esc_in_sala
+        self.keymap["t"] = self.chat_entry.focus_set
+
+    def _clear_main(self):
+        if self.view is not None:
+            self.view.canvas.destroy()
+        self._clear("sala", self.main)
+        self._sala_keys()
+
+    def pname(self, p):
+        return self.names[p]
 
     def log_line(self, text, tag="sys"):
         stamp = time.strftime("%H:%M")
@@ -487,89 +485,216 @@ class App:
         self.log.see("end")
         self.log.configure(state="disabled")
 
-    def refresh(self):
-        g = self.game
-        me, opp = self.my_name(), self.opp_name
-        self.me_label.configure(text=f"{me}  ·  {self.me}")
-        self.opp_label.configure(text=f"{self.opp_mark}  ·  {opp}")
-        self.score_label.configure(text=f"{g.score[self.me]}   ·   {g.score[self.opp_mark]}")
-        self.round_label.configure(text=spaced(f"ronda {g.round}") +
-                                   (f"     empates {g.score['draw']}" if g.score["draw"] else ""))
+    def refresh_header(self):
+        me, opp = self.me, self.opp
+        self.me_label.configure(text=f"{self.pname(me)}")
+        self.opp_label.configure(text=f"{self.pname(opp)}")
+        if self.mode == "game":
+            sc = self.scores[self.spec.id]
+            self.game_label.configure(text=spaced(self.spec.name))
+            self.score_label.configure(text=f"{sc[me]}   ·   {sc[opp]}")
+            extra = f"     empates {sc[2]}" if sc[2] else ""
+            self.round_label.configure(text=spaced(f"ronda {self.rounds[self.spec.id]}") + extra)
+        else:
+            wins = [sum(s[p] for s in self.scores.values()) for p in (0, 1)]
+            self.game_label.configure(text=spaced("sala"))
+            self.score_label.configure(text=f"{wins[me]}   ·   {wins[opp]}")
+            self.round_label.configure(text="victorias totales")
 
+    def _esc_in_sala(self):
+        if self.peer_gone or time.monotonic() < self.esc_armed_until:
+            self.to_menu()
+            return
+        self.esc_armed_until = time.monotonic() + 2
+        self.log_line("esc otra vez para salir de la sala", "dim")
+
+    # --------------------------------------------------------------- selector
+
+    def show_selector(self):
+        self.mode = "selector"
+        self.logic = None
+        self.me_rematch = self.opp_rematch = False
+        self._clear_main()
+        self.refresh_header()
+        col = self.column(self.main, rely=0.45)
+
+        if self.peer_gone:
+            self.status_row(col, pady=(0, 10))
+            self.set_status("conexión terminada", WARN)
+            self.label(col, "esc  volver al menú", DIM, F_SMALL)
+            return
+
+        if self.is_host:
+            self.title(col, "elegí un juego", P_COLOR[self.me])
+        else:
+            self.title(col, f"{self.pname(self.opp)} está eligiendo", P_COLOR[self.opp])
+
+        games_box = tk.Frame(col, bg=BG)
+        games_box.pack(anchor="w")
+        for n, spec in enumerate(GAMES, start=1):
+            sc = self.scores[spec.id]
+            selected = self.is_host and spec is self.spec
+            color = P_COLOR[self.me] if selected else (TEXT if self.is_host else DIM)
+            if self.is_host:
+                row = self.button(games_box, str(n), spec.name,
+                                  lambda s=spec: self._select_game(s),
+                                  anchor="w", color=color, pady=(4, 0))
+            else:
+                row = tk.Frame(games_box, bg=BG)
+                row.pack(anchor="w", pady=(4, 0))
+                tk.Label(row, text="", bg=BG, font=F_KEY, width=6).pack(side="left")
+                tk.Label(row, text=spec.name, fg=color, bg=BG, font=F_OPT).pack(side="left")
+            record = f"   {sc[self.me]} · {sc[self.opp]}" if sum(sc) else ""
+            tk.Label(row, text=record, fg=DIM, bg=BG, font=F_SMALL).pack(side="left")
+            sub = tk.Frame(games_box, bg=BG)
+            sub.pack(anchor="w")
+            tk.Label(sub, text="", bg=BG, font=F_KEY, width=6).pack(side="left")
+            tk.Label(sub, text=spec.blurb, fg=FAINT if not selected else DIM, bg=BG,
+                     font=F_SMALL).pack(side="left")
+
+        if not self.is_host:
+            self.status_row(col, pady=(26, 0))
+            self.set_status("esperando", TEXT)
+            return
+
+        opts = tk.Frame(col, bg=BG)
+        opts.pack(anchor="w", pady=(22, 0))
+        idx = self.opt_idx[self.spec.id]
+        for key, opt in zip("zxc", self.spec.options):
+            value = opt.choices[idx[opt.key]][0]
+            row = self.button(opts, key, f"‹ {value} ›", lambda o=opt: self._cycle_option(o),
+                              anchor="w", pady=1)
+            tk.Label(row, text=f"   {opt.label}", fg=DIM, bg=BG, font=F_SMALL).pack(side="left")
+        self.button(col, "enter", "jugar", lambda: self.host_start(self.spec),
+                    anchor="w", color=P_COLOR[self.me], pady=(22, 0))
+
+    def _select_game(self, spec):
+        if self.spec is spec:
+            self.host_start(spec)   # segundo clic sobre el mismo juego: jugar
+            return
+        self.spec = spec
+        self.show_selector()
+
+    def _cycle_option(self, opt):
+        idx = self.opt_idx[self.spec.id]
+        idx[opt.key] = (idx[opt.key] + 1) % len(opt.choices)
+        self.show_selector()
+
+    def host_start(self, spec):
+        if not self.is_host or not self.ready or self.peer_gone:
+            return
+        idx = dict(self.opt_idx[spec.id])
+        seed = random.getrandbits(31)
+        starter = self.rounds[spec.id] % 2
+        self.conn.send("start", game=spec.id, opts=idx, seed=seed, starter=starter)
+        self.apply_start(spec, idx, seed, starter)
+
+    # ---------------------------------------------------------------- partida
+
+    def apply_start(self, spec, idx, seed, starter):
+        self.spec = spec
+        self.opt_idx[spec.id] = dict(idx)
+        self.rounds[spec.id] += 1
+        self.logic = spec.Logic(spec.values(idx), seed, starter)
+        self.round_scored = False
+        self.me_rematch = self.opp_rematch = False
+        self.mode = "game"
+
+        self._clear_main()
+        self.view = spec.View(self.main, self.logic, self.me, self.try_move, GAME_W, GAME_H)
+        self.view.canvas.pack(pady=(4, 0))
+        self.status_row(self.main, pady=(8, 0))
+        self.info_label = tk.Label(self.main, text="", fg=TEXT, bg=BG, font=F_TEXT)
+        self.info_label.pack()
+        self.hint_label = tk.Label(self.main, text="", fg=DIM, bg=BG, font=F_SMALL)
+        self.hint_label.pack(pady=(2, 0))
+        self.keymap["r"] = self.request_rematch
+        self.keymap["m"] = self.host_menu
+
+        opts = spec.describe(idx)
+        self.log_line(f"{spec.name}{'  ·  ' + opts if opts else ''}  ·  ronda {self.rounds[spec.id]}"
+                      f"  ·  empieza {self.pname(starter)}", "dim")
+        self.refresh()
+        self.root.focus_set()
+
+    def refresh(self):
+        self.refresh_header()
+        if self.mode != "game":
+            return
+        lg, me, opp = self.logic, self.me, self.opp
+        pts = lg.points()
+        info = f"{pts[me]}  ·  {pts[opp]}" if pts else ""
+        extra = lg.info()
+        self.info_label.configure(text=f"{info}{'     ' if info and extra else ''}{extra}")
+
+        menu_hint = "   ·   M juegos" if self.is_host else ""
         if self.peer_gone:
             self.set_status("conexión terminada", WARN)
             self.hint_label.configure(text="esc  volver al menú")
-        elif not self.ready:
-            self.hint_label.configure(text="")
-        elif g.over:
-            if g.winner == self.me:
-                self.set_status("ganaste", MARK_COLOR[self.me])
-            elif g.winner:
-                self.set_status(f"ganó {opp}", MARK_COLOR[self.opp_mark])
+        elif lg.over:
+            if lg.winner == me:
+                self.set_status("ganaste", P_COLOR[me])
+            elif lg.winner == opp:
+                self.set_status(f"ganó {self.pname(opp)}", P_COLOR[opp])
             else:
                 self.set_status("empate", TEXT)
             if self.me_rematch:
-                hint = f"esperando a {opp}…"
+                hint = f"esperando a {self.pname(opp)}…"
             elif self.opp_rematch:
-                hint = f"{opp} quiere revancha  ·  R aceptar"
+                hint = f"{self.pname(opp)} quiere revancha  ·  R aceptar"
             else:
-                hint = "R revancha   ·   esc salir"
-            self.hint_label.configure(text=hint)
+                hint = "R revancha"
+            self.hint_label.configure(text=hint + menu_hint + "   ·   esc salir")
         else:
-            if g.turn == self.me:
-                self.set_status("tu turno", MARK_COLOR[self.me])
+            if lg.turn == me:
+                self.set_status("tu turno", P_COLOR[me])
             else:
-                self.set_status(f"turno de {opp}", MARK_COLOR[self.opp_mark])
-            self.hint_label.configure(text="clic o 1–9   ·   T mensaje   ·   esc salir")
+                self.set_status(f"turno de {self.pname(opp)}", P_COLOR[opp])
+            self.hint_label.configure(text="T mensaje" + menu_hint + "   ·   esc salir")
 
-    def _on_board_click(self, event):
-        self.board.canvas.focus_set()
-        cell = self.board.cell_at(event.x, event.y)
-        if cell is not None:
-            self.try_move(cell)
-
-    def _set_hover(self, cell):
-        self.hover = cell
-
-    def try_move(self, index):
-        if not self.ready or self.peer_gone:
+    def try_move(self, move):
+        if self.mode != "game" or not self.ready or self.peer_gone:
             return
-        if not self.game.can_play(index, self.me):
+        if not self.logic.play(move, self.me):
             return
-        self.game.play(index, self.me)
-        self.board.placed(index, self.me)
-        self.conn.send("move", cell=index)
-        self.log_line(f"{self.my_name()} juega en {index + 1}", self.me)
+        self.conn.send("move", move=move)
+        self.view.moved(move, self.me)
         self._after_move()
 
     def _after_move(self):
-        g = self.game
-        if g.over:
-            self.board.won(g)
-            if g.winner == self.me:
-                self.log_line("ganaste la ronda", self.me)
-            elif g.winner:
-                self.log_line(f"{self.opp_name} gana la ronda", self.opp_mark)
-            else:
+        lg = self.logic
+        if lg.over and not self.round_scored:
+            self.round_scored = True
+            sc = self.scores[self.spec.id]
+            if lg.winner is None:
+                sc[2] += 1
                 self.log_line("empate", "sys")
+            else:
+                sc[lg.winner] += 1
+                who = "ganaste la ronda" if lg.winner == self.me else f"{self.pname(lg.winner)} gana la ronda"
+                self.log_line(who, f"p{lg.winner}")
         self.refresh()
 
     def request_rematch(self):
-        if not self.ready or self.peer_gone or not self.game.over or self.me_rematch:
+        if (self.mode != "game" or not self.ready or self.peer_gone
+                or not self.logic.over or self.me_rematch):
             return
         self.me_rematch = True
         self.conn.send("rematch")
         self.log_line("pediste revancha", "dim")
-        self._maybe_new_round()
+        self._maybe_rematch()
 
-    def _maybe_new_round(self):
-        if self.me_rematch and self.opp_rematch:
-            self.me_rematch = self.opp_rematch = False
-            self.game.new_round()
-            self.board.reset()
-            starter = self.my_name() if self.game.starter == self.me else self.opp_name
-            self.log_line(f"ronda {self.game.round}  ·  empieza {starter}", "dim")
-        self.refresh()
+    def _maybe_rematch(self):
+        if self.me_rematch and self.opp_rematch and self.is_host:
+            self.host_start(self.spec)
+        else:
+            self.refresh()
+
+    def host_menu(self):
+        if not self.is_host or self.peer_gone or self.mode != "game":
+            return
+        self.conn.send("menu")
+        self.show_selector()
 
     def _send_chat(self, _=None):
         text = self.chat_var.get().strip()[:200]
@@ -577,14 +702,7 @@ class App:
         if not text or self.peer_gone or not self.conn:
             return
         self.conn.send("chat", text=text)
-        self.log_line(f"{self.my_name()}: {text}", self.me)
-
-    def _esc_in_game(self):
-        if self.peer_gone or time.monotonic() < self.esc_armed_until:
-            self.to_menu()
-            return
-        self.esc_armed_until = time.monotonic() + 2
-        self.log_line("esc otra vez para salir", "dim")
+        self.log_line(f"{self.my_name()}: {text}", f"p{self.me}")
 
     # --------------------------------------------------- mensajes del oponente
 
@@ -593,34 +711,51 @@ class App:
         if kind == "hello":
             if self.ready:
                 return
-            self.opp_name = clean_name(msg.get("name", ""))
+            version = str(msg.get("version", "?"))
+            self.names[self.opp] = clean_name(msg.get("name", ""))
+            if version != VERSION:
+                self._peer_lost(f"{self.pname(self.opp)} usa la versión {version} "
+                                f"(vos la {VERSION}): actualicen los dos al mismo .exe")
+                return
             self.ready = True
-            self.log_line(f"{self.opp_name} entró a la partida", self.opp_mark)
-            starter = self.my_name() if self.game.starter == self.me else self.opp_name
-            self.log_line(f"ronda 1  ·  empieza {starter}", "dim")
-            self.refresh()
+            self.log_line(f"{self.pname(self.opp)} entró a la sala", f"p{self.opp}")
+            self.show_selector()
         elif not self.ready:
             return
+        elif kind == "start":
+            if self.is_host:
+                return
+            spec = BY_ID.get(msg.get("game"))
+            idx, seed, starter = msg.get("opts"), msg.get("seed"), msg.get("starter")
+            if (spec is None or not spec.valid_idx(idx) or not isinstance(seed, int)
+                    or starter not in (0, 1)):
+                self.log_line("el anfitrión pidió un juego desconocido (¿versiones distintas?)", "err")
+                return
+            self.apply_start(spec, idx, seed, starter)
         elif kind == "move":
-            cell = msg.get("cell")
-            if self.game.play(cell, self.opp_mark):
-                self.board.placed(cell, self.opp_mark)
-                self.log_line(f"{self.opp_name} juega en {cell + 1}", self.opp_mark)
+            if self.mode != "game":
+                return
+            move = msg.get("move")
+            if self.logic.play(move, self.opp):
+                self.view.moved(move, self.opp)
                 self._after_move()
             else:
-                self.log_line(f"jugada inválida recibida ({cell!r}), ignorada", "err")
+                self.log_line(f"jugada inválida recibida ({move!r}), ignorada", "err")
         elif kind == "rematch":
-            if self.game.over and not self.opp_rematch:
+            if self.mode == "game" and self.logic.over and not self.opp_rematch:
                 self.opp_rematch = True
                 if not self.me_rematch:
-                    self.log_line(f"{self.opp_name} quiere revancha", self.opp_mark)
-                self._maybe_new_round()
+                    self.log_line(f"{self.pname(self.opp)} quiere revancha", f"p{self.opp}")
+                self._maybe_rematch()
+        elif kind == "menu":
+            if not self.is_host:
+                self.show_selector()
         elif kind == "chat":
             text = str(msg.get("text", ""))[:200].replace("\n", " ")
             if text:
-                self.log_line(f"{self.opp_name}: {text}", self.opp_mark)
+                self.log_line(f"{self.pname(self.opp)}: {text}", f"p{self.opp}")
         elif kind == "bye":
-            self._peer_lost(f"{self.opp_name} salió de la partida")
+            self._peer_lost(f"{self.pname(self.opp)} salió de la sala")
 
     def _peer_lost(self, reason):
         if self.peer_gone:
@@ -630,7 +765,11 @@ class App:
             self.conn.close()
             self.conn = None
         self.log_line(reason, "err")
-        self.refresh()
+        if self.mode == "game":
+            self.view.set_enabled(False)
+            self.refresh()
+        else:
+            self.show_selector()
 
     # ------------------------------------------------------- bucle de eventos
 
@@ -647,7 +786,7 @@ class App:
         if kind == "connected":
             conn, ip = data
             if src is self.pending and self.state in ("hosting", "connecting"):
-                self.start_game(conn, ip, is_host=isinstance(src, net.Host))
+                self.open_sala(conn, ip, is_host=isinstance(src, net.Host))
             else:
                 conn.close()  # llegó tarde: el usuario ya canceló
         elif kind == "error":
@@ -658,22 +797,24 @@ class App:
             if src is self.discovery and self.state == "lobby":
                 self._on_found(data)
         elif kind == "msg":
-            if src is self.conn and self.state == "game":
+            if src is self.conn and self.state == "sala":
                 self._on_message(data)
         elif kind == "disconnected":
-            if src is self.conn and self.state == "game":
+            if src is self.conn and self.state == "sala":
                 self._peer_lost("se perdió la conexión con el oponente")
 
 
-class _DemoBoard:
+class _Demo:
     """Tablerito del menú que se juega solo, en bucle."""
 
-    MOVES = [(4, "X"), (0, "O"), (2, "X"), (8, "O"), (6, "X")]
+    MOVES = [(4, 0), (0, 1), (2, 0), (8, 1), (6, 0)]
 
-    def __init__(self, parent):
-        self.game = Game()
-        self.view = BoardView(parent, 120, lambda: {"game": self.game}, line_width=2,
-                              ambient=False)
+    def __init__(self, parent, Logic, View):
+        self.Logic = Logic
+        self.logic = Logic({}, 0, 0)
+        self.view = View(parent, self.logic, -1, lambda m: None, 160, 160)
+        self.view.lw = 2
+        self.view.fx.motes = []
         self.step = 0
         self.view.canvas.after(900, self._next)
 
@@ -684,18 +825,17 @@ class _DemoBoard:
         except tk.TclError:
             return
         if self.step < len(self.MOVES):
-            i, mark = self.MOVES[self.step]
-            self.game.play(i, mark)
-            self.view.placed(i, mark)
+            move, player = self.MOVES[self.step]
+            self.logic.play(move, player)
+            self.view.moved(move, player)
             self.step += 1
-            if self.game.over:
-                self.view.won(self.game)
-                delay = 2600
-            else:
-                delay = 650
+            delay = 2600 if self.logic.over else 650
         else:
-            self.game = Game()
-            self.view.reset()
+            self.logic = self.Logic({}, 0, 0)
+            self.view.logic = self.logic
+            self.view.placed_at.clear()
+            self.view.win_at = None
+            self.view.t0 = time.monotonic()
             self.step = 0
             delay = 1100
         self.view.canvas.after(delay, self._next)
