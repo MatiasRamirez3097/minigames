@@ -112,6 +112,7 @@ class Logic(GameLogic):
 class View(GameView):
     # El polvo flotando sobre 256 celdas obliga a repintar todo el tablero en cada cuadro.
     ambient = 0
+    hint = "clic derecho: marcar"
 
     def __init__(self, parent, logic, me, on_move, width, height):
         lg = logic
@@ -121,8 +122,31 @@ class View(GameView):
         self.font = (UI, max(8, int(self.cell * 0.42)), "bold")
         self.hover = None
         self.win_shown = False
+        # Marcas personales: solo las ve este jugador, no viajan por la red
+        # y no cuentan como jugada. Sirven para recordar dónde sospechás una mina.
+        self.marks = set()
         super().__init__(parent, logic, me, on_move, width, height)
         self.redraw()
+
+    def right_click_at(self, x, y):
+        cell = self.cell_at(x, y)
+        if cell is None or not self.enabled or self.logic.over:
+            return
+        if self.logic.revealed[cell[0]][cell[1]]:
+            return
+        self.marks ^= {cell}
+        self.redraw()
+
+    def _flag(self, r, c):
+        cv = self.canvas
+        color = P_COLOR[self.me] if self.me in (0, 1) else GRID
+        cx, cy = self.center(r, c)
+        k = self.cell
+        px, top, bottom = cx - k * 0.14, cy - k * 0.28, cy + k * 0.26
+        cv.create_line(px, top, px, bottom, fill=mix(BG, color, 0.7), width=max(1, k * 0.06),
+                       tags="static")
+        cv.create_polygon(px, top, px + k * 0.34, top + k * 0.13, px, top + k * 0.26,
+                          fill=mix(BG, color, 0.55), outline=color, tags="static")
 
     def rect(self, r, c, inset=1):
         x, y = self.x0 + c * self.cell, self.y0 + r * self.cell
@@ -169,7 +193,9 @@ class View(GameView):
                 box = self.rect(r, col)
                 if not lg.revealed[r][col]:
                     c.create_rectangle(*box, fill=HIDDEN, outline=HIDDEN_EDGE, tags="static")
-                    if lg.over and (r, col) in lg.mines:
+                    if (r, col) in self.marks and not lg.over:
+                        self._flag(r, col)
+                    elif lg.over and (r, col) in lg.mines:
                         cx, cy = self.center(r, col)
                         c.create_oval(cx - dot_r, cy - dot_r, cx + dot_r, cy + dot_r,
                                       fill=mix(BG, GRID, 0.3), outline="", tags="static")
@@ -200,6 +226,7 @@ class View(GameView):
 
     def moved(self, move, player):
         lg = self.logic
+        self.marks.difference_update(lg.last_revealed)   # lo destapado ya no necesita marca
         self.redraw()
         r, c = lg.last
         cx, cy = self.center(r, c)

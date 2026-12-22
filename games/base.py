@@ -86,6 +86,7 @@ class GameView:
 
     animated = False   # True si el juego se redibuja entero en cada cuadro
     ambient = 22       # partículas de polvo de fondo (0 en tableros que llenan el canvas)
+    hint = ""          # ayuda extra del juego para mostrar bajo el tablero
 
     def __init__(self, parent, logic, me, on_move, width, height):
         self.logic = logic
@@ -97,6 +98,7 @@ class GameView:
         self.canvas.bind("<Motion>", lambda e: self.hover_at(e.x, e.y))
         self.canvas.bind("<Leave>", lambda e: self.hover_at(None, None))
         self.canvas.bind("<Button-1>", lambda e: self.click_at(e.x, e.y))
+        self.canvas.bind("<Button-3>", lambda e: self.right_click_at(e.x, e.y))
         self.fx = Effects(self.canvas, ambient=self.ambient,
                           on_frame=self.on_frame if self.animated else None)
 
@@ -118,6 +120,9 @@ class GameView:
         pass
 
     def click_at(self, x, y):
+        pass
+
+    def right_click_at(self, x, y):
         pass
 
     def moved(self, move, player):

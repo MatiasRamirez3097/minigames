@@ -657,7 +657,8 @@ class App:
                 self.set_status("tu turno", P_COLOR[me])
             else:
                 self.set_status(f"turno de {self.pname(opp)}", P_COLOR[opp])
-            self.hint_label.configure(text="T mensaje" + menu_hint + "   ·   esc salir")
+            game_hint = f"{self.view.hint}   ·   " if self.view.hint else ""
+            self.hint_label.configure(text=game_hint + "T mensaje" + menu_hint + "   ·   esc salir")
 
     def try_move(self, move):
         if self.mode != "game" or not self.ready or self.peer_gone:
