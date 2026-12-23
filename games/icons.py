@@ -103,3 +103,20 @@ def rompemuros(c, s):
     glow_lines(c, [(s * 0.3, s - m - k * 1.1, s * 0.52, s - m - k * 1.1)], X, 2.5)
     glow_lines(c, [(s * 0.5, m + k * 1.1, s * 0.72, m + k * 1.1)], O, 2.5)
     glow_dot(c, s * 0.62, s * 0.66, s * 0.03, X)
+
+
+def motos(c, s):
+    m = s * 0.12
+    k = (s - 2 * m) / 12
+    faint = mix(BG, GRID, 0.08)
+    for i in range(3, 12, 3):
+        c.create_line(m + i * k, m, m + i * k, s - m, fill=faint)
+        c.create_line(m, m + i * k, s - m, m + i * k, fill=faint)
+    c.create_rectangle(m, m, s - m, s - m, outline=mix(BG, GRID, 0.4))
+    pt = lambda x, y: (m + (x + 0.5) * k, m + (y + 0.5) * k)
+    cyan = [(1, 8), (5, 8), (5, 3), (9, 3), (9, 5)]
+    pink = [(11, 6), (7, 6), (7, 10), (3, 10)]
+    for path, color in ((cyan, X), (pink, O)):
+        lines = [(*pt(*a), *pt(*b)) for a, b in zip(path, path[1:])]
+        glow_lines(c, lines, color, 2)
+        glow_dot(c, *pt(*path[-1]), k * 0.45, color)
