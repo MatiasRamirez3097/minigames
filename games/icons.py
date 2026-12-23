@@ -170,3 +170,28 @@ def artilleria(c, s):
     for (x0, y0), (x1, y1) in zip(arc, arc[1:]):
         c.create_line(x0, y0, x1, y1, fill=mix(BG, X, 0.5), dash=(2, 3))
     glow_dot(c, *arc[-1], s * 0.022, "#ffd27a")
+
+
+def escuadron(c, s):
+    m = s * 0.1
+    brick = "#ff9a5c"
+    for gx, gy in ((0.18, 0.4), (0.3, 0.4), (0.62, 0.4), (0.74, 0.4), (0.18, 0.52), (0.74, 0.52)):
+        x, y = s * gx, s * gy
+        c.create_rectangle(x, y, x + s * 0.1, y + s * 0.1, fill=mix(BG, brick, 0.2),
+                           outline=mix(BG, brick, 0.65))
+    glow_lines(c, [(m, m, s - m, m), (s - m, m, s - m, s - m), (s - m, s - m, m, s - m),
+                   (m, s - m, m, m)], GRID, 1.2, 0.45)
+
+    def tank(cx, cy, color, up):
+        h = s * 0.075
+        glow_lines(c, [(cx - h, cy - h, cx + h, cy - h), (cx + h, cy - h, cx + h, cy + h),
+                       (cx + h, cy + h, cx - h, cy + h), (cx - h, cy + h, cx - h, cy - h)],
+                   color, 1.4, 0.8)
+        d = -1 if up else 1
+        glow_lines(c, [(cx, cy, cx, cy + d * h * 1.9)], color, 1.8, 0.9)
+
+    tank(s * 0.38, s * 0.78, X, True)
+    tank(s * 0.62, s * 0.78, O, True)
+    for gx in (0.26, 0.5, 0.74):
+        tank(s * gx, s * 0.22, "#c8ff6a" if gx != 0.5 else "#ffd84d", False)
+    glow_dot(c, s * 0.38, s * 0.52, s * 0.018, "#e8fbff")

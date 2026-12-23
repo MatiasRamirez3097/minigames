@@ -585,16 +585,21 @@ class App:
             preview = tk.Canvas(top, width=size, height=size, bg=BG, highlightthickness=0)
             preview.pack(side="left", anchor="n", padx=(36, 0), pady=(8, 0))
             self.spec.icon(preview, size)
+        half = (len(GAMES) + 1) // 2              # la lista va en dos columnas
+        list_cols = [tk.Frame(games_box, bg=BG) for _ in range(2)]
+        list_cols[0].pack(side="left", anchor="n")
+        list_cols[1].pack(side="left", anchor="n", padx=(18, 0))
         for n, spec in enumerate(GAMES, start=1):
+            box = list_cols[0 if n <= half else 1]
             sc = self.scores[spec.id]
             selected = self.is_host and spec is self.spec
             color = P_COLOR[self.me] if selected else (TEXT if self.is_host else DIM)
             if self.is_host:
-                row = self.button(games_box, str(n), spec.name,
+                row = self.button(box, str(n), spec.name,
                                   lambda s=spec: self._select_game(s),
                                   anchor="w", color=color, font=F_LIST, pady=(0, 0))
             else:
-                row = tk.Frame(games_box, bg=BG)
+                row = tk.Frame(box, bg=BG)
                 row.pack(anchor="w", pady=(0, 0))
                 tk.Label(row, text="", bg=BG, font=F_KEY, width=6).pack(side="left")
                 tk.Label(row, text=spec.name, fg=color, bg=BG, font=F_LIST).pack(side="left")
@@ -618,7 +623,7 @@ class App:
         opts = tk.Frame(col, bg=BG)
         opts.pack(anchor="w", pady=(4, 0))
         idx = self.opt_idx[self.spec.id]
-        for key, opt in zip("zxc", self.spec.options):
+        for key, opt in zip("zxcv", self.spec.options):
             value = opt.choices[idx[opt.key]][0]
             row = self.button(opts, key, f"‹ {value} ›", lambda o=opt: self._cycle_option(o),
                               anchor="w", font=F_TEXT, pady=1)

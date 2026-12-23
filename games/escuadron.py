@@ -13,9 +13,13 @@ completos en cada foto, como mapa de bits.
 
 import math
 import random
+import time
+import tkinter as tk
 from collections import deque
 
-from games.base import GameLogic, GameSpec, Option
+from core.fx import glow_lines, mix
+from core.theme import BG, DIM, GRID, P_COLOR, TEXT, UI
+from games.base import GameLogic, GameSpec, GameView, Option
 
 TILE, SUBC = 16, 8                  # casillero y pedazo de ladrillo
 COLS, ROWS = 30, 22
@@ -774,4 +778,398 @@ class Logic(GameLogic):
         self.won = bool(s.get("won"))
 
 
-SPEC = None   # se completa al final del archivo, cuando ya existe la vista
+# --- vista
+
+BRICK = "#ff9a5c"
+STEEL = "#9fb8d8"
+ENEMY_COLOR = {"explorador": "#c8ff6a", "blindado": "#b48cff", "tirador": "#ffa24d",
+               "jefe": "#ffd84d"}
+BULLET_COLOR = {"p": "#e8fbff", "e": "#ffb36b"}
+POWER_GLYPH = {"escudo": "E", "doble": "2", "velocidad": "»", "perforante": "P", "vida": "+"}
+POWER_COLOR = {"escudo": "#7fe8ff", "doble": "#ffffff", "velocidad": "#c8ff6a",
+               "perforante": "#ff8a5c", "vida": "#ff5c9e"}
+
+
+class View(GameView):
+    ambient = 0
+    hint = "flechas: mover · espacio: disparar"
+
+    def __init__(self, parent, logic, me, on_move, width, height):
+        self.s = min(width / W, height / H)
+        super().__init__(parent, logic, me, on_move, int(W * self.s) + 2, int(H * self.s) + 2)
+        self.canvas.configure(cursor="")
+        self.tanks = {}             # clave -> lista de ítems del canvas
+        self.bullets = {}
+        self.power_items = {}
+        self.shown_bricks = None
+        self.shown_steel = None
+        self.started = time.monotonic()
+        self._build()
+
+    def t(self, x, y):
+        return x * self.s + 1, y * self.s + 1
+
+    # --- fijo
+
+    def _build(self):
+        c = self.canvas
+        w, h = self.t(W, H)
+        # Paredes y grilla van pintadas en una sola imagen: tkinter redibuja la zona que
+        # cambió de una vez, y con cientos de ladrillos como ítems sueltos cada cuadro
+        # costaba más de 20 ms.
+        self.img = tk.PhotoImage(width=int(w) + 1, height=int(h) + 1)
+        self.img.put(BG, to=(0, 0, int(w) + 1, int(h) + 1))
+        self.grid_color = mix(BG, GRID, 0.07)
+        self.grid_x = [round(self.t(col * TILE, 0)[0]) for col in range(1, COLS)]
+        self.grid_y = [round(self.t(0, row * TILE)[1]) for row in range(1, ROWS)]
+        for x in self.grid_x:
+            self.img.put(self.grid_color, to=(x, 1, x + 1, int(h)))
+        for y in self.grid_y:
+            self.img.put(self.grid_color, to=(1, y, int(w), y + 1))
+        c.create_image(0, 0, anchor="nw", image=self.img, tags="static")
+        glow_lines(c, [(1, 1, w, 1), (w, 1, w, h), (w, h, 1, h), (1, h, 1, 1)], GRID, 1.5, 0.5,
+                   "static")
+        for col, row in PORTALS:                     # portales de los enemigos
+            x, y = self.t(*tile_center(col, row))
+            r = TILE * 0.7 * self.s
+            c.create_oval(x - r, y - r, x + r, y + r, outline=mix(BG, "#ffd27a", 0.35),
+                          width=1.5, dash=(3, 3), tags="static")
+        for p, (col, row) in enumerate(SPAWNS):      # base de cada jugador
+            x, y = self.t(*tile_center(col, row))
+            r = TILE * 0.62 * self.s
+            c.create_rectangle(x - r, y - r, x + r, y + r, outline=mix(BG, P_COLOR[p], 0.3),
+                               dash=(2, 3), tags="static")
+        self.hud = c.create_text(8, h - 6, anchor="sw", fill=DIM, font=(UI, 10), tags="hud")
+        self.banner = c.create_text(w / 2, h / 2, fill=TEXT, font=(UI, max(13, int(17 * self.s))),
+                                    tags="hud")
+        self._sync_walls()
+
+    def _px(self, x0, y0, x1, y1):
+        a, b = self.t(x0, y0)
+        c, d = self.t(x1, y1)
+        return round(a), round(b), round(c), round(d)
+
+    def _paint_box(self, x0, y0, x1, y1, fill, edge, inset=1):
+        img = self.img
+        x0, y0, x1, y1 = x0 + inset, y0 + inset, x1 - inset, y1 - inset
+        if x1 <= x0 or y1 <= y0:
+            return
+        img.put(fill, to=(x0, y0, x1, y1))
+        img.put(edge, to=(x0, y0, x1, y0 + 1))
+        img.put(edge, to=(x0, y1 - 1, x1, y1))
+        img.put(edge, to=(x0, y0, x0 + 1, y1))
+        img.put(edge, to=(x1 - 1, y0, x1, y1))
+
+    def _clear_box(self, x0, y0, x1, y1):
+        """Vuelve el rectángulo al fondo, con las líneas de la grilla que lo cruzan."""
+        img = self.img
+        img.put(BG, to=(x0, y0, x1, y1))
+        for x in self.grid_x:
+            if x0 <= x < x1:
+                img.put(self.grid_color, to=(x, y0, x + 1, y1))
+        for y in self.grid_y:
+            if y0 <= y < y1:
+                img.put(self.grid_color, to=(x0, y, x1, y + 1))
+
+    def _sync_walls(self):
+        """Pinta los ladrillos y el acero que cambiaron desde el último cuadro."""
+        lg = self.logic
+        if lg.bricks != self.shown_bricks:
+            fill, edge = mix(BG, BRICK, 0.2), mix(BG, BRICK, 0.62)
+            for j, row in enumerate(lg.bricks):
+                old = self.shown_bricks[j] if self.shown_bricks else None
+                if old == row:
+                    continue
+                for i, here in enumerate(row):
+                    if old is not None and old[i] == here:
+                        continue
+                    box = self._px(i * SUBC, j * SUBC, (i + 1) * SUBC, (j + 1) * SUBC)
+                    if here:
+                        self._paint_box(*box, fill, edge)
+                    elif old is not None:
+                        self._clear_box(*box)
+            self.shown_bricks = [list(row) for row in lg.bricks]
+        if lg.steel != self.shown_steel:
+            fill, edge, inner = mix(BG, STEEL, 0.16), mix(BG, STEEL, 0.85), mix(BG, STEEL, 0.4)
+            for r, row in enumerate(lg.steel):
+                old = self.shown_steel[r] if self.shown_steel else None
+                if old == row:
+                    continue
+                for col, here in enumerate(row):
+                    if old is not None and old[col] == here:
+                        continue
+                    box = self._px(col * TILE, r * TILE, (col + 1) * TILE, (r + 1) * TILE)
+                    if here:
+                        self._paint_box(*box, fill, edge)
+                        self._paint_box(*box, fill, inner, inset=4)
+                    elif old is not None:
+                        self._clear_box(*box)
+            self.shown_steel = [list(row) for row in lg.steel]
+
+    # --- tanques
+
+    def _new_tank(self, color, big=False):
+        c = self.canvas
+        return {
+            "halo": c.create_rectangle(0, 0, 0, 0, fill=mix(BG, color, 0.09), outline=""),
+            "tread": [c.create_line(0, 0, 0, 0, fill=mix(BG, color, 0.7), width=2.5 * self.s)
+                      for _ in range(2)],
+            "body": c.create_rectangle(0, 0, 0, 0, fill=mix(BG, color, 0.18), outline=color,
+                                       width=1.6 if not big else 2.4),
+            "glow": c.create_line(0, 0, 0, 0, fill=mix(BG, color, 0.3), width=6 * self.s,
+                                  capstyle="round"),
+            "barrel": c.create_line(0, 0, 0, 0, fill=mix(color, "#ffffff", 0.35),
+                                    width=2.6 * self.s, capstyle="round"),
+            "dome": c.create_oval(0, 0, 0, 0, fill=color, outline=""),
+            "shield": c.create_oval(0, 0, 0, 0, outline=mix(BG, "#7fe8ff", 0.8), width=1.5,
+                                    dash=(3, 2), state="hidden"),
+            "bar": c.create_line(0, 0, 0, 0, fill=color, width=2, state="hidden"),
+            "label": c.create_text(0, 0, text="vos", fill=color, font=(UI, 9), state="hidden"),
+            "color": color,
+        }
+
+    def _place_tank(self, items, x, y, d, shield=False, hp_frac=None, label=False,
+                    pulse=1.0):
+        c, s = self.canvas, self.s
+        cx, cy = self.t(x, y)
+        hh = HALF * s
+        c.coords(items["halo"], cx - hh - 3, cy - hh - 3, cx + hh + 3, cy + hh + 3)
+        inner = hh - 2.5 * s
+        c.coords(items["body"], cx - inner, cy - inner, cx + inner, cy + inner)
+        dx, dy = DX[d], DY[d]
+        px, py = -dy, dx                            # perpendicular: orugas a los costados
+        for k, side in enumerate((-1, 1)):
+            ox, oy = px * side * (hh - 1), py * side * (hh - 1)
+            c.coords(items["tread"][k], cx + ox - dx * hh, cy + oy - dy * hh,
+                     cx + ox + dx * hh, cy + oy + dy * hh)
+        tip = (HALF + 3) * s
+        c.coords(items["glow"], cx, cy, cx + dx * tip, cy + dy * tip)
+        c.coords(items["barrel"], cx, cy, cx + dx * tip, cy + dy * tip)
+        r = 3 * s * pulse
+        c.coords(items["dome"], cx - r, cy - r, cx + r, cy + r)
+        rs = (HALF + 5) * s
+        c.coords(items["shield"], cx - rs, cy - rs, cx + rs, cy + rs)
+        c.itemconfigure(items["shield"], state="normal" if shield else "hidden")
+        if hp_frac is not None:
+            c.coords(items["bar"], cx - hh, cy - hh - 5, cx - hh + 2 * hh * hp_frac, cy - hh - 5)
+            c.itemconfigure(items["bar"], state="normal")
+        c.coords(items["label"], cx, cy - hh - 10)
+        c.itemconfigure(items["label"], state="normal" if label else "hidden")
+
+    def _set_state(self, items, state):
+        if items.get("state") == state:
+            return
+        items["state"] = state
+        for k, v in items.items():
+            if k in ("color", "state"):
+                continue
+            for item in v if isinstance(v, list) else [v]:
+                if k in ("shield", "bar", "label") and state == "normal":
+                    continue                        # esos los maneja _place_tank
+                self.canvas.itemconfigure(item, state=state)
+
+    def _drop(self, store, key):
+        items = store.pop(key)
+        for k, v in items.items():
+            if k in ("color", "state"):
+                continue
+            for item in v if isinstance(v, list) else [v]:
+                self.canvas.delete(item)
+
+    # --- cuadro
+
+    def draw(self, pos, local):
+        lg, c, now = self.logic, self.canvas, time.monotonic()
+        self._sync_walls()
+        pulse = 1 + 0.18 * math.sin(now * 6)
+        seen = set()
+        for key, v in pos.items():
+            kind = key[0]
+            try:
+                if kind == "p":
+                    p = int(key[1:])
+                    x, y, d, alive, shielded = v
+                    items = self.tanks.get(key)
+                    if items is None:
+                        items = self.tanks[key] = self._new_tank(P_COLOR[p])
+                    seen.add(key)
+                    if not alive:
+                        self._set_state(items, "hidden")
+                        continue
+                    self._set_state(items, "normal")
+                    self._place_tank(items, x, y, d, shield=shielded,
+                                     label=p == self.me and (shielded or now - self.started < 4),
+                                     pulse=pulse)
+                elif kind == "e":
+                    x, y, ek, d, hp, spawning = v
+                    seen.add(key)
+                    items = self.tanks.get(key)
+                    if items is None:
+                        items = self.tanks[key] = self._new_tank(ENEMY_COLOR[ek], ek == "jefe")
+                    if spawning:
+                        self._set_state(items, "hidden")
+                        self._portal_glow(x, y, ENEMY_COLOR[ek], now)
+                        continue
+                    self._set_state(items, "normal")
+                    full = ENEMY[ek][1]
+                    self._place_tank(items, x, y, d, hp_frac=hp / full if full > 1 else None)
+                    if full > 1:                    # se va apagando con los impactos
+                        k = 0.45 + 0.55 * hp / full
+                        c.itemconfigure(items["body"], outline=mix(BG, items["color"], k))
+                elif kind == "b":
+                    x, y, side, d = v
+                    seen.add(key)
+                    items = self.bullets.get(key)
+                    color = BULLET_COLOR.get(side, TEXT)
+                    if items is None:
+                        items = self.bullets[key] = {
+                            "trail": c.create_line(0, 0, 0, 0, fill=mix(BG, color, 0.4),
+                                                   width=2 * self.s, capstyle="round"),
+                            "dot": c.create_oval(0, 0, 0, 0, fill=color, outline=""),
+                            "color": color}
+                    bx, by = self.t(x, y)
+                    tail = 9 * self.s
+                    c.coords(items["trail"], bx - DX[d] * tail, by - DY[d] * tail, bx, by)
+                    r = 2.2 * self.s
+                    c.coords(items["dot"], bx - r, by - r, bx + r, by + r)
+            except (TypeError, ValueError, KeyError, IndexError):
+                continue
+        for store in (self.tanks, self.bullets):
+            for key in [k for k in store if k not in seen]:
+                self._drop(store, key)
+        self._draw_powerups(now)
+        c.tag_raise("hud")
+        self._hud(now)
+
+    def _portal_glow(self, x, y, color, now):
+        """Enemigo materializándose: un anillo que se cierra (dibujado en la capa de efectos)."""
+        cx, cy = self.t(x, y)
+        r = (HALF + 4 + 5 * (0.5 + 0.5 * math.sin(now * 12))) * self.s
+        self.canvas.create_oval(cx - r, cy - r, cx + r, cy + r, outline=color, width=1.5,
+                                tags="fx")
+
+    def _draw_powerups(self, now):
+        c, lg = self.canvas, self.logic
+        alive = set()
+        for uid, kind, x, y, _ in lg.powerups:
+            alive.add(uid)
+            items = self.power_items.get(uid)
+            color = POWER_COLOR[kind]
+            if items is None:
+                cx, cy = self.t(x, y)
+                items = self.power_items[uid] = [
+                    c.create_polygon(0, 0, 0, 0, fill=mix(BG, color, 0.15), outline=color,
+                                     width=1.5),
+                    c.create_text(cx, cy, text=POWER_GLYPH[kind], fill=color,
+                                  font=(UI, max(8, int(9 * self.s)), "bold"))]
+            cx, cy = self.t(x, y)
+            r = (8 + 1.5 * math.sin(now * 5 + uid)) * self.s
+            c.coords(items[0], cx, cy - r, cx + r, cy, cx, cy + r, cx - r, cy)
+        for uid in [u for u in self.power_items if u not in alive]:
+            for item in self.power_items.pop(uid):
+                c.delete(item)
+
+    def _hud(self, now):
+        lg, c = self.logic, self.canvas
+        hearts = "♥" * min(lg.lives, 12) + (f" +{lg.lives - 12}" if lg.lives > 12 else "")
+        mine = lg.players[self.me].powers if self.me in (0, 1) else {}
+        extra = "   " + " · ".join(POWER_NAME[k] for k in sorted(mine)) if mine else ""
+        c.itemconfigure(self.hud, text=f"vidas  {hearts or '—'}{extra}")
+        if lg.over:
+            text = ""
+        elif lg.phase == "break":
+            nxt = lg.wave + 1
+            text = f"oleada {nxt}  ·  {max(0, math.ceil(lg.rest))}"
+            if nxt == 1:
+                text = "prepárense  ·  " + text
+            elif nxt % 5 == 0:
+                text += "  ·  ¡viene un jefe!"
+        elif not lg.players[self.me].alive and lg.lives > 0:
+            text = "reapareciendo…"
+        elif not lg.players[self.me].alive:
+            text = "sin vidas: tu compañero sigue solo"
+        else:
+            text = ""
+        c.itemconfigure(self.banner, text=text)
+
+    # --- efectos
+
+    def effects(self, events):
+        s = self.s
+        for ev in events:
+            try:
+                kind = ev[0]
+                if kind == "brick":
+                    self.fx.burst([self.t(ev[1], ev[2])], BRICK, count=7, speed=(20, 70),
+                                  spread=0.02, life=(0.15, 0.4))
+                elif kind == "steel":
+                    self.fx.burst([self.t(*tile_center(ev[1], ev[2]))], STEEL, count=16,
+                                  speed=(30, 110), spread=0.02, life=(0.2, 0.5))
+                elif kind == "clash":
+                    x, y = self.t(ev[1], ev[2])
+                    self.fx.ripple(x, y, TEXT, 2, 14 * s, dur=0.25)
+                elif kind == "dent":
+                    x, y = self.t(ev[1], ev[2])
+                    self.fx.ripple(x, y, "#ffffff", 4, 18 * s, dur=0.25)
+                elif kind == "boom":
+                    x, y = self.t(ev[1], ev[2])
+                    color = ENEMY_COLOR.get(ev[3], "#ffffff")
+                    big = ev[3] == "jefe"
+                    self.fx.ripple(x, y, color, 4, (60 if big else 30) * s, dur=0.5)
+                    self.fx.burst([(x, y)], color, count=50 if big else 22, speed=(30, 140),
+                                  life=(0.25, 0.7))
+                elif kind == "down" and ev[1] in (0, 1):
+                    p = self.logic.players[ev[1]]
+                    x, y = self.t(p.x, p.y)
+                    self.fx.ripple(x, y, P_COLOR[ev[1]], 4, 40 * s, dur=0.6)
+                    self.fx.burst([(x, y)], P_COLOR[ev[1]], count=36, speed=(30, 150))
+                elif kind == "absorb" and ev[1] in (0, 1):
+                    p = self.logic.players[ev[1]]
+                    x, y = self.t(p.x, p.y)
+                    self.fx.ripple(x, y, "#7fe8ff", (HALF + 5) * s, 26 * s, dur=0.35)
+                elif kind == "pickup" and ev[1] in (0, 1):
+                    p = self.logic.players[ev[1]]
+                    x, y = self.t(p.x, p.y)
+                    self.fx.ripple(x, y, POWER_COLOR.get(ev[2], TEXT), 4, 26 * s, dur=0.4)
+                elif kind == "wave":
+                    self._float_text(f"oleada {ev[1]}", TEXT)
+                elif kind == "clear":
+                    self._float_text("¡oleada superada!", "#c8ff6a")
+                elif kind == "portal":
+                    x, y = self.t(ev[1], ev[2])
+                    self.fx.ripple(x, y, "#ffd27a", 4, 22 * s, dur=0.5)
+            except (TypeError, ValueError, IndexError, KeyError):
+                continue
+
+    def _float_text(self, text, color):
+        born = time.monotonic()
+        x, y = self.t(W / 2, H * 0.38)
+        font = (UI, max(13, int(18 * self.s)), "bold")
+
+        def anim(c, now):
+            t = (now - born) / 1.6
+            if t >= 1:
+                return False
+            c.create_text(x, y - 16 * t, text=text, fill=mix(color, BG, t * t), font=font,
+                          tags="fx")
+            return True
+
+        self.fx.animate(anim)
+
+
+SPEC = GameSpec(
+    id="escuadron",
+    name="escuadrón",
+    blurb="cooperativo en tiempo real: aguanten juntos las oleadas de tanques",
+    logic=Logic,
+    view=View,
+    realtime=True,
+    coop=True,
+    options=[
+        Option("waves", "oleadas", [("5", 5), ("10", 10), ("sin fin", 0)], default=1),
+        Option("difficulty", "dificultad", [("fácil", "fácil"), ("normal", "normal"),
+                                            ("difícil", "difícil")], default=1),
+        Option("lives", "vidas del equipo", [("3", 3), ("5", 5), ("8", 8)], default=1),
+        Option("maze", "mapa", [("abierto", False), ("laberinto", True)]),
+    ],
+)
