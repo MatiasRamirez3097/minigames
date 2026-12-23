@@ -595,7 +595,7 @@ class App:
             selected = self.is_host and spec is self.spec
             color = P_COLOR[self.me] if selected else (TEXT if self.is_host else DIM)
             if self.is_host:
-                row = self.button(box, str(n), spec.name,
+                row = self.button(box, str(n % 10), spec.name,
                                   lambda s=spec: self._select_game(s),
                                   anchor="w", color=color, font=F_LIST, pady=(0, 0))
             else:

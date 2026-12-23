@@ -210,3 +210,36 @@ def escuadron(c, s):
     glow_dot(c, s * 0.38, s * 0.6, s * 0.016, "#e8fbff")
     c.create_line(s * 0.5, s * 0.36, s * 0.5, s * 0.31, fill=mix(BG, "#ffb36b", 0.4), width=2)
     glow_dot(c, s * 0.5, s * 0.37, s * 0.016, "#ffb36b")
+
+
+def nebulosa(c, s):
+    import random as _r
+    rng = _r.Random(3)
+    m = s * 0.1
+    glow_lines(c, [(m, m, s - m, m), (s - m, m, s - m, s - m), (s - m, s - m, m, s - m),
+                   (m, s - m, m, m)], GRID, 1.2, 0.45)
+    for _ in range(26):
+        x, y = rng.uniform(m + 3, s - m - 3), rng.uniform(m + 3, s - m - 3)
+        c.create_rectangle(x, y, x + 1.5, y + 1.5, fill="#5d6d8c", outline="")
+
+    def poly(pts, cx, cy, color, k=0.2):
+        flat = [v for px, py in pts for v in (cx + px, cy + py)]
+        c.create_polygon(*flat, fill=mix(BG, color, k), outline=color, width=1.6)
+
+    for gx, gy in ((0.3, 0.24), (0.5, 0.18), (0.7, 0.24)):
+        cx, cy = s * gx, s * gy
+        c.create_oval(cx - 10, cy - 10, cx + 10, cy + 10, fill=mix(BG, "#c8ff6a", 0.08),
+                      outline="")
+        poly([(-6, -4), (6, -4), (0, 7)], cx, cy, "#c8ff6a")
+    for k, (bx, by) in enumerate(((0.44, 0.4), (0.56, 0.42), (0.5, 0.48))):
+        r = 2.6
+        x, y = s * bx, s * by
+        c.create_oval(x - r, y - r, x + r, y + r, fill="#ffd9b0", outline="#ffb36b")
+    for p, gx in ((0, 0.38), (1, 0.62)):
+        color = X if p == 0 else O
+        cx, cy = s * gx, s * 0.76
+        c.create_oval(cx - 13, cy - 13, cx + 13, cy + 13, fill=mix(BG, color, 0.09), outline="")
+        c.create_line(cx, cy + 5, cx, cy + 13, fill="#ffb36b", width=2.5, capstyle="round")
+        poly([(0, -10), (8, 7), (0, 3), (-8, 7)], cx, cy, color, 0.22)
+        c.create_line(cx, cy - 16, cx, cy - 24, fill=mix(color, "#ffffff", 0.5), width=2,
+                      capstyle="round")
