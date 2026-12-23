@@ -3,11 +3,26 @@
 Modelo de red (pensado para LAN):
   - El anfitrión es la autoridad: simula a 60 pasos por segundo y manda una
     foto del estado ("state") cada 2 pasos, con los eventos ocurridos.
-  - Cada jugador mueve su propia paleta en su PC, así responde al instante.
-    El invitado manda la posición de su paleta ("pad") y el pedido de lanzar
-    ("launch"); el anfitrión la acota a la cancha y la usa para los choques.
+  - El invitado manda sus entradas ("in"): las teclas que aprieta (k) y, en los
+    juegos con control continuo, el estado de su control (s), que mueve en su
+    propia PC para que responda al instante.
   - El invitado dibuja interpolando entre las dos últimas fotos: va un paso de
     red atrás (~33 ms) pero se ve suave, sin saltos.
+
+Interfaz que implementa la lógica de un juego en tiempo real:
+  flip_p1            True si el jugador 1 ve la cancha girada 180° (las flechas se invierten)
+  interpolate        True para interpolar posiciones en el invitado
+  step()             avanza un paso de simulación (solo el anfitrión)
+  snapshot(events)   foto del estado para mandar; load(foto) la aplica (ValueError si es inválida)
+  events             eventos pendientes del último paso: listas con el tipo primero
+  local_state(p)     estado del control continuo de p (None si el juego no tiene)
+  local_move(p, s, keys) -> nuevo estado tras un paso con esas flechas apretadas
+  apply_local(p, s)  el anfitrión aplica el estado de control de p (validándolo)
+  press(p, key)      acción al apretar una flecha (en coordenadas de la cancha)
+  positions()        {clave: (x, y, ...)} de lo que se mueve, para interpolar
+  event_log(ev)      (jugador o None, texto si es mío, texto si es del otro con {}) o None
+  points()           puntos de la partida [p0, p1]
+La vista implementa draw(positions, local) y effects(events).
 """
 
 import time
@@ -15,7 +30,8 @@ from collections import deque
 
 TICK = 1 / 60
 SEND_EVERY = 2          # pasos de simulación entre fotos enviadas (30 por segundo)
-ARROWS = ("Left", "Right", "Up")
+ARROWS = ("Left", "Right", "Up", "Down")
+MIRROR = {"Left": "Right", "Right": "Left", "Up": "Down", "Down": "Up"}
 
 
 class Runner:
@@ -26,16 +42,17 @@ class Runner:
         self.me = me
         self.is_host = is_host
         self.conn = conn
-        self.keys = set()
+        self.flip = bool(getattr(logic, "flip_p1", False)) and me == 1
+        self.keys = set()               # flechas apretadas, en coordenadas de la cancha
         self.running = True
         self.acc = 0.0
         self.last = time.perf_counter()
         self.since_send = 0
         self.outbox = []                # eventos a incluir en la próxima foto
-        self.local_x = logic.pad_x[me]  # paleta propia del invitado (predicción local)
-        self.sent_x = None
-        self.snaps = deque(maxlen=2)    # (hora de llegada, balls, pads) en el invitado
-        self.reported_goals = list(logic.goals)
+        self.local = logic.local_state(me)   # control propio del invitado (predicción local)
+        self.sent = None
+        self.snaps = deque(maxlen=2)    # (hora de llegada, posiciones) en el invitado
+        self.reported = list(logic.points())
         self.over_reported = False
         self.frame_ms = deque(maxlen=240)
         self._loop()
@@ -45,38 +62,35 @@ class Runner:
     def key(self, keysym, down):
         if keysym not in ARROWS:
             return
+        k = MIRROR[keysym] if self.flip else keysym
         if not down:
-            self.keys.discard(keysym)
+            self.keys.discard(k)
             return
-        if keysym == "Up" and "Up" not in self.keys:
-            self._launch()
-        self.keys.add(keysym)
+        if k not in self.keys:          # la repetición automática del teclado no cuenta
+            self._press(k)
+        self.keys.add(k)
 
     def release_all(self):
         self.keys.clear()
 
-    def _launch(self):
+    def _press(self, k):
         if not self.running or self.logic.over:
             return
         if self.is_host:
-            self.logic.launch(self.me)
+            self.logic.press(self.me, k)
         elif self.conn:
-            self.conn.send("launch")
-
-    def direction(self):
-        d = ("Right" in self.keys) - ("Left" in self.keys)
-        # El jugador 1 ve la cancha girada 180°: su izquierda es la derecha lógica.
-        return -d if self.me == 1 else d
+            self.conn.send("in", k=k)
 
     # --- red
 
-    def on_pad(self, x):
-        if self.is_host:
-            self.logic.set_paddle(1 - self.me, x)
-
-    def on_launch(self):
-        if self.is_host and self.running:
-            self.logic.launch(1 - self.me)
+    def on_input(self, msg):
+        if not self.is_host or not self.running:
+            return
+        opp = 1 - self.me
+        if msg.get("k") in ARROWS:
+            self.logic.press(opp, msg["k"])
+        if "s" in msg:
+            self.logic.apply_local(opp, msg["s"])
 
     def on_state(self, snap):
         if self.is_host:
@@ -86,9 +100,7 @@ class Runner:
         except ValueError as exc:
             self.app.log_line(f"estado inválido recibido: {exc}", "err")
             return
-        balls = {b.id: (b.x, b.y, b.owner, b.held) for b in self.logic.balls}
-        pads = [(self.logic.pad_x[p], self.logic.pad_w[p]) for p in (0, 1)]
-        self.snaps.append((time.perf_counter(), balls, pads))
+        self.snaps.append((time.perf_counter(), self.logic.positions()))
         events = snap.get("ev") or []
         if isinstance(events, list):
             self._events(events[:200])
@@ -123,10 +135,10 @@ class Runner:
 
     def _tick(self):
         lg = self.logic
-        d = self.direction()
         if self.is_host:
-            if d:
-                lg.move_paddle(self.me, d)
+            own = lg.local_state(self.me)
+            if own is not None:
+                lg.apply_local(self.me, lg.local_move(self.me, own, self.keys))
             lg.step()
             if lg.events:
                 events, lg.events = lg.events, []
@@ -139,23 +151,23 @@ class Runner:
                     self.conn.send("state", s=lg.snapshot(self.outbox))
                 self.outbox = []
             self._check_progress()
-            if lg.over:
-                self.running = False
-        else:
-            # También se reacomoda sin teclas: la paleta puede cambiar de largo.
-            self.local_x = lg.paddle_after(self.me, self.local_x, d)
-            if self.local_x != self.sent_x and self.conn:
-                self.sent_x = self.local_x
-                self.conn.send("pad", x=round(self.local_x, 1))
+        elif self.local is not None:
+            # También sin teclas: el juego puede reacomodar el control (por ejemplo, al
+            # cambiar el largo de la paleta).
+            self.local = lg.local_move(self.me, self.local, self.keys)
+            if self.local != self.sent and self.conn:
+                self.sent = self.local
+                self.conn.send("in", s=self.local)
 
     def _events(self, events):
-        self.view.effects(events, self.app.pname)
+        self.view.effects(events)
         self.app.on_realtime_events(events)
 
     def _check_progress(self):
         lg = self.logic
-        if lg.goals != self.reported_goals or (lg.over and not self.over_reported):
-            self.reported_goals = list(lg.goals)
+        pts = list(lg.points())
+        if pts != self.reported or (lg.over and not self.over_reported):
+            self.reported = pts
             if lg.over:
                 self.over_reported = True
                 self.running = False      # se sigue dibujando, pero ya no se simula ni se envía
@@ -166,40 +178,28 @@ class Runner:
     def _render(self, now):
         lg = self.logic
         if self.is_host:
-            balls = [(b.id, b.x, b.y, b.owner) for b in lg.balls]
-            pads = [(lg.pad_x[p], lg.pad_w[p]) for p in (0, 1)]
+            pos, local = lg.positions(), lg.local_state(self.me)
         else:
-            balls, pads = self._interpolated(now)
-            # La paleta propia se dibuja donde la tiene el jugador, sin esperar a la red.
-            pads[self.me] = (self.local_x, lg.pad_w[self.me])
-        self.view.draw(balls, pads)
+            pos = self._interpolated(now) if lg.interpolate else lg.positions()
+            local = self.local
+        self.view.draw(pos, local)
 
     def _interpolated(self, now):
-        lg = self.logic
         if not self.snaps:
-            return [], [(lg.pad_x[p], lg.pad_w[p]) for p in (0, 1)]
-        t1, balls1, pads1 = self.snaps[-1]
+            return self.logic.positions()
+        t1, pos1 = self.snaps[-1]
         if len(self.snaps) < 2:
-            return self._held_fix(balls1, {}, 1.0), list(pads1)
-        t0, balls0, pads0 = self.snaps[0]
-        span = max(1e-3, t1 - t0)
-        a = min(1.0, (now - t1) / span)
-        pads = [(p0[0] + (p1[0] - p0[0]) * a, p1[1]) for p0, p1 in zip(pads0, pads1)]
-        return self._held_fix(balls1, balls0, a), pads
-
-    def _held_fix(self, balls1, balls0, a):
-        out = []
-        for bid, (x1, y1, owner, held) in balls1.items():
-            if held and owner == self.me:
-                # Bola en la paleta propia: acompaña la paleta local.
-                out.append((bid, *self.logic.held_pos(owner, self.local_x), owner))
-                continue
-            prev = balls0.get(bid)
-            if prev is None:
-                out.append((bid, x1, y1, owner))
+            return dict(pos1)
+        t0, pos0 = self.snaps[0]
+        a = min(1.0, (now - t1) / max(1e-3, t1 - t0))
+        out = {}
+        for key, v1 in pos1.items():
+            v0 = pos0.get(key)
+            if v0 is None:
+                out[key] = v1
             else:
-                x0, y0 = prev[0], prev[1]
-                out.append((bid, x0 + (x1 - x0) * a, y0 + (y1 - y0) * a, owner))
+                out[key] = (v0[0] + (v1[0] - v0[0]) * a,
+                            v0[1] + (v1[1] - v0[1]) * a) + tuple(v1[2:])
         return out
 
     def fps(self):

@@ -37,9 +37,9 @@ class GameSpec:
         self.View = view
         self.options = list(options)
         self.icon = icon          # icon(canvas, size): dibujo chico para el selector
-        # Tiempo real: en vez de jugadas por turnos, el anfitrión simula con
-        # Logic.step() y manda Logic.snapshot(); el invitado hace Logic.load().
-        # La vista expone draw(balls, pads) y effects(events, name_of).
+        # Tiempo real: en vez de jugadas por turnos, el anfitrión simula y manda
+        # fotos del estado. La interfaz que implementan Logic y View está
+        # descrita en hub/realtime.py.
         self.realtime = realtime
 
     def default_idx(self):

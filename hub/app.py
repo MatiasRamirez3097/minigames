@@ -711,10 +711,21 @@ class App:
 
     def on_realtime_events(self, events):
         for ev in events:
-            if isinstance(ev, list) and len(ev) == 3 and ev[0] == "goal" and ev[1] in (0, 1):
-                scorer = ev[1]
-                who = "gol tuyo" if scorer == self.me else f"gol de {self.pname(scorer)}"
-                self.log_line(who, f"p{scorer}")
+            if not isinstance(ev, list) or not ev:
+                continue
+            try:
+                entry = self.logic.event_log(ev)
+            except (TypeError, ValueError, IndexError):
+                entry = None
+            if entry is None:
+                continue
+            player, mine, other = entry
+            if player is None:
+                self.log_line(mine, "sys")
+            elif player == self.me:
+                self.log_line(mine, f"p{player}")
+            else:
+                self.log_line(other.format(self.pname(player)), f"p{player}")
 
     def on_realtime_progress(self):
         self._after_move()
@@ -785,15 +796,13 @@ class App:
                 self._after_move()
             else:
                 self.log_line(f"jugada inválida recibida ({move!r}), ignorada", "err")
-        elif kind in ("state", "pad", "launch"):
+        elif kind in ("state", "in"):
             if self.mode != "game" or self.runner is None:
                 return
             if kind == "state" and isinstance(msg.get("s"), dict):
                 self.runner.on_state(msg["s"])
-            elif kind == "pad":
-                self.runner.on_pad(msg.get("x"))
-            elif kind == "launch":
-                self.runner.on_launch()
+            elif kind == "in":
+                self.runner.on_input(msg)
         elif kind == "rematch":
             if self.mode == "game" and self.logic.over and not self.opp_rematch:
                 self.opp_rematch = True

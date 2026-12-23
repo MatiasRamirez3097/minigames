@@ -83,7 +83,8 @@ def bounce(ball, rx, ry, rw, rh):
 
 
 class Logic(GameLogic):
-    realtime = True
+    flip_p1 = True          # cada uno se ve abajo
+    interpolate = True
 
     def __init__(self, options, seed, starter):
         super().__init__(options, seed, starter)
@@ -141,6 +142,32 @@ class Logic(GameLogic):
     def held_pos(self, p, x):
         """Posición de una bola sostenida por la paleta p ubicada en x."""
         return x, (PAD_Y[0] - R - 1 if p == 0 else PAD_Y[1] + PAD_T + R + 1)
+
+    # --- interfaz del motor de tiempo real (hub/realtime.py)
+
+    def local_state(self, p):
+        return self.pad_x[p]
+
+    def local_move(self, p, x, keys):
+        return self.paddle_after(p, x, ("Right" in keys) - ("Left" in keys))
+
+    def apply_local(self, p, x):
+        self.set_paddle(p, x)
+
+    def press(self, p, key):
+        if key == ("Up" if p == 0 else "Down"):     # hacia el rival: lanzar
+            self.launch(p)
+
+    def positions(self):
+        pos = {f"b{b.id}": (b.x, b.y, b.owner, b.held) for b in self.balls}
+        for p in (0, 1):
+            pos[f"p{p}"] = (self.pad_x[p], self.pad_w[p])
+        return pos
+
+    def event_log(self, ev):
+        if len(ev) == 3 and ev[0] == "goal" and ev[1] in (0, 1):
+            return ev[1], "gol tuyo", "gol de {}"
+        return None
 
     def set_paddle(self, p, x):
         if is_num(x):
@@ -441,10 +468,22 @@ class View(GameView):
                     for item in self.wall_items.pop(key):
                         c.delete(item)
 
-    def draw(self, balls, pads):
-        """balls: [(id, x, y, owner)]; pads: [(x, w), (x, w)] en coordenadas lógicas."""
+    def draw(self, pos, local):
+        """pos: posiciones de Logic.positions(); local: x de la paleta propia."""
         c = self.canvas
         self._sync_blocks()
+        lg = self.logic
+        pads = [pos.get(f"p{p}", (lg.pad_x[p], lg.pad_w[p])) for p in (0, 1)]
+        if self.me in (0, 1) and local is not None:
+            pads[self.me] = (local, pads[self.me][1])
+        balls = []
+        for key, value in pos.items():
+            if key[0] != "b":
+                continue
+            x, y, owner, held = value
+            if held and owner == self.me and local is not None:
+                x, y = lg.held_pos(owner, local)   # la bola acompaña la paleta propia
+            balls.append((int(key[1:]), x, y, owner))
         for p, (x, w) in enumerate(pads):
             y = PAD_Y[p] + PAD_T / 2
             a, b = self.tx(x - w / 2 + PAD_T / 2, y), self.tx(x + w / 2 - PAD_T / 2, y)
@@ -472,7 +511,7 @@ class View(GameView):
                 for item in self.ball_items.pop(bid)[0]:
                     c.delete(item)
 
-    def effects(self, events, name_of):
+    def effects(self, events):
         """Efectos visuales de los eventos de la simulación."""
         for ev in events:
             try:
