@@ -13,6 +13,7 @@ internet ni servidor.
 | **rompemuros** (tiempo real) | cada uno defiende su borde con una paleta y un muro de ladrillos; si la bola entra por un hueco del muro es gol del rival. Los ladrillos del centro con punto blanco dan mejoras: paleta larga, bola extra, muro reparado, tiro rápido | 3, 5 o 7 goles · normal, rápida · mejoras sí/no |
 | **motos de luz** (tiempo real) | cada moto avanza sola y deja una estela; con las flechas girás 90°. Quien choca contra una pared o una estela le da el punto al otro; si chocan los dos, nadie suma | 3, 5 o 7 puntos · cancha chica, media, grande · normal, rápida |
 | **hockey de aire** (tiempo real) | mové tu mazo con las flechas dentro de tu mitad y metela en el arco rival; pegarle con el mazo en movimiento la hace salir más fuerte | 5, 7 o 10 goles · disco normal o rápido · arco normal o ancho |
+| **artillería** (por turnos) | apuntá con las flechas y disparale al tanque rival sobre un terreno con montañas; el viento cambia en cada turno, las explosiones dejan cráteres y si el suelo desaparece el tanque cae. Armas: normal, racimo, excavadora y pesado | 1, 2 o 3 rondas · terreno montañoso o suave · viento suave, fuerte o sin viento |
 
 ## Jugar
 
@@ -29,6 +30,7 @@ Controles: clic sobre el tablero (en tateti y 4 en línea también teclas `1`-`9
 En el buscaminas, clic derecho pone una marca personal (solo la ves vos).
 En rompemuros: `←` `→` mueven la paleta y `↑` lanza la bola (cada uno se ve abajo).
 En motos de luz las flechas giran la moto; en hockey de aire mueven el mazo.
+En artillería: `←` `→` ángulo, `↑` `↓` potencia, `Espacio` dispara y `Tab` cambia de arma.
 
 Las dos PCs tienen que usar la **misma versión**: si no, la sala avisa y no deja jugar.
 
@@ -63,6 +65,11 @@ Los juegos en tiempo real (rompemuros, motos de luz, hockey de aire) usan el mot
 (`state`) 30 veces por segundo; el invitado manda sus entradas (`in`: las flechas que
 aprieta y, si el juego tiene control continuo, la posición de su paleta o mazo, que
 mueve en su PC para que responda al instante) y dibuja interpolando entre estados.
+
+En artillería la jugada es solo ángulo, potencia y arma: las dos PCs simulan el mismo
+disparo y llegan al mismo terreno. Tras cada jugada el anfitrión manda una huella del
+estado (`sync`); si no coincide con la del invitado, la sala lo avisa. Mientras apuntás,
+el rival ve tu cañón moverse (`peek`, que no cuenta como jugada).
 
 ## Código
 
