@@ -28,7 +28,7 @@ from core.theme import (BG, DIM, F_BIG, F_KEY, F_LOG, F_NAME, F_OPT, F_SCORE,
 from games import BY_ID, GAMES
 from hub.realtime import ARROWS, Runner
 
-VERSION = "4.0"
+VERSION = "5.0"
 GAME_W, GAME_H = 540, 405
 
 

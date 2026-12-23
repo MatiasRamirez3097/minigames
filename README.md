@@ -11,6 +11,8 @@ internet ni servidor.
 | **dots** | uní puntos; cerrar un cuadrado te lo da y volvés a jugar | 3×3 a 8×8 |
 | **buscaminas** (modo banderas) | tablero compartido por turnos: destapar una mina te la da y volvés a jugar; gana quien encuentra más de la mitad | 9×9, 12×12, 16×16 · fácil, media, difícil |
 | **rompemuros** (tiempo real) | cada uno defiende su borde con una paleta y un muro de ladrillos; si la bola entra por un hueco del muro es gol del rival. Los ladrillos del centro con punto blanco dan mejoras: paleta larga, bola extra, muro reparado, tiro rápido | 3, 5 o 7 goles · normal, rápida · mejoras sí/no |
+| **motos de luz** (tiempo real) | cada moto avanza sola y deja una estela; con las flechas girás 90°. Quien choca contra una pared o una estela le da el punto al otro; si chocan los dos, nadie suma | 3, 5 o 7 puntos · cancha chica, media, grande · normal, rápida |
+| **hockey de aire** (tiempo real) | mové tu mazo con las flechas dentro de tu mitad y metela en el arco rival; pegarle con el mazo en movimiento la hace salir más fuerte | 5, 7 o 10 goles · disco normal o rápido · arco normal o ancho |
 
 ## Jugar
 
@@ -26,6 +28,7 @@ Controles: clic sobre el tablero (en tateti y 4 en línea también teclas `1`-`9
 `ESC` dos veces para salir. Quién empieza alterna en cada ronda.
 En el buscaminas, clic derecho pone una marca personal (solo la ves vos).
 En rompemuros: `←` `→` mueven la paleta y `↑` lanza la bola (cada uno se ve abajo).
+En motos de luz las flechas giran la moto; en hockey de aire mueven el mazo.
 
 Las dos PCs tienen que usar la **misma versión**: si no, la sala avisa y no deja jugar.
 
@@ -55,10 +58,11 @@ una semilla aleatoria: así el buscaminas genera el mismo tablero en las dos PCs
 `move`, `rematch`, `menu`, `chat`, `bye`. Cada lado valida las jugadas del otro con la
 misma lógica.
 
-Rompemuros es en tiempo real: el anfitrión simula la física a 60 pasos por segundo y
-manda el estado (`state`) 30 veces por segundo; el invitado mueve su paleta localmente,
-manda su posición (`pad`) y el pedido de lanzar (`launch`), y dibuja interpolando
-entre estados.
+Los juegos en tiempo real (rompemuros, motos de luz, hockey de aire) usan el motor de
+`hub/realtime.py`: el anfitrión simula a 60 pasos por segundo y manda el estado
+(`state`) 30 veces por segundo; el invitado manda sus entradas (`in`: las flechas que
+aprieta y, si el juego tiene control continuo, la posición de su paleta o mazo, que
+mueve en su PC para que responda al instante) y dibuja interpolando entre estados.
 
 ## Código
 
