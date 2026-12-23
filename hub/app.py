@@ -26,7 +26,7 @@ from core.theme import (BG, DIM, F_BIG, F_KEY, F_LOG, F_NAME, F_OPT, F_SCORE,
                         F_SMALL, F_SUB, F_TEXT, F_TITLE, FAINT, P_COLOR, TEXT,
                         UI, WARN, spaced)
 from games import BY_ID, GAMES
-from hub.realtime import ARROWS, Runner
+from hub.realtime import ACTION_KEYS, Runner
 
 VERSION = "6.0"
 GAME_W, GAME_H = 540, 405
@@ -192,7 +192,7 @@ class App:
             if event.keysym == "Escape" and self.state == "sala":
                 self.root.focus_set()
             return
-        if self.runner is not None and event.keysym in ARROWS:
+        if self.runner is not None and event.keysym in ACTION_KEYS:
             self.runner.key(event.keysym, True)
             return
         if self.view is not None and self.view.keysym(event.keysym, True):
@@ -225,7 +225,7 @@ class App:
     def _on_key_release(self, event):
         if isinstance(event.widget, tk.Entry):
             return
-        if self.runner is not None and event.keysym in ARROWS:
+        if self.runner is not None and event.keysym in ACTION_KEYS:
             self.runner.key(event.keysym, False)
         elif self.view is not None:
             self.view.keysym(event.keysym, False)
@@ -445,6 +445,7 @@ class App:
         self.esc_armed_until = 0
         self.scores = {g.id: [0, 0, 0] for g in GAMES}   # victorias p0, p1, empates
         self.rounds = {g.id: 0 for g in GAMES}
+        self.best = {g.id: 0 for g in GAMES}     # juegos cooperativos: mejor progreso
         self.spec = GAMES[0]
         self.opt_idx = {g.id: g.default_idx() for g in GAMES}
         self.logic = None
@@ -527,7 +528,13 @@ class App:
         me, opp = self.me, self.opp
         self.me_label.configure(text=f"{self.pname(me)}")
         self.opp_label.configure(text=f"{self.pname(opp)}")
-        if self.mode == "game":
+        if self.mode == "game" and self.spec.coop and self.logic is not None:
+            self.game_label.configure(text=spaced(self.spec.name))
+            self.score_label.configure(text=self.logic.header_text())
+            best = self.best[self.spec.id]
+            extra = f"     mejor: {self.spec.Logic.progress_label(best)}" if best else ""
+            self.round_label.configure(text=spaced(f"partida {self.rounds[self.spec.id]}") + extra)
+        elif self.mode == "game":
             sc = self.scores[self.spec.id]
             self.game_label.configure(text=spaced(self.spec.name))
             self.score_label.configure(text=f"{sc[me]}   ·   {sc[opp]}")
@@ -591,7 +598,11 @@ class App:
                 row.pack(anchor="w", pady=(0, 0))
                 tk.Label(row, text="", bg=BG, font=F_KEY, width=6).pack(side="left")
                 tk.Label(row, text=spec.name, fg=color, bg=BG, font=F_LIST).pack(side="left")
-            record = f"   {sc[self.me]} · {sc[self.opp]}" if sum(sc) else ""
+            if spec.coop:
+                best = self.best[spec.id]
+                record = f"   mejor: {spec.Logic.progress_label(best)}" if best else ""
+            else:
+                record = f"   {sc[self.me]} · {sc[self.opp]}" if sum(sc) else ""
             tk.Label(row, text=record, fg=DIM, bg=BG, font=F_SMALL).pack(side="left")
 
         if not self.is_host:
@@ -699,7 +710,9 @@ class App:
             self.set_status("conexión terminada", WARN)
             self.hint_label.configure(text="esc  volver al menú")
         elif lg.over:
-            if lg.winner == me:
+            if self.spec.coop:
+                self.set_status(lg.result_text(), P_COLOR[me] if lg.won else TEXT)
+            elif lg.winner == me:
                 self.set_status("ganaste", P_COLOR[me])
             elif lg.winner == opp:
                 self.set_status(f"ganó {self.pname(opp)}", P_COLOR[opp])
@@ -777,7 +790,10 @@ class App:
         if lg.over and not self.round_scored:
             self.round_scored = True
             sc = self.scores[self.spec.id]
-            if lg.winner is None:
+            if self.spec.coop:
+                self.best[self.spec.id] = max(self.best[self.spec.id], lg.progress())
+                self.log_line(lg.result_text(), "sys")
+            elif lg.winner is None:
                 sc[2] += 1
                 self.log_line("empate", "sys")
             else:
@@ -790,6 +806,8 @@ class App:
     # ---------------------------------------------------- partida en tiempo real
 
     def on_realtime_events(self, events):
+        if self.spec.coop and events:
+            self.refresh_header()       # la oleada o las vidas pueden haber cambiado
         for ev in events:
             if not isinstance(ev, list) or not ev:
                 continue

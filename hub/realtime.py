@@ -18,7 +18,7 @@ Interfaz que implementa la lógica de un juego en tiempo real:
   local_state(p)     estado del control continuo de p (None si el juego no tiene)
   local_move(p, s, keys) -> nuevo estado tras un paso con esas flechas apretadas
   apply_local(p, s)  el anfitrión aplica el estado de control de p (validándolo)
-  press(p, key)      acción al apretar una flecha (en coordenadas de la cancha)
+  press(p, key)      acción al apretar una flecha (en coordenadas de la cancha) o "space"
   positions()        {clave: (x, y, ...)} de lo que se mueve, para interpolar
   event_log(ev)      (jugador o None, texto si es mío, texto si es del otro con {}) o None
   points()           puntos de la partida [p0, p1]
@@ -31,6 +31,7 @@ from collections import deque
 TICK = 1 / 60
 SEND_EVERY = 2          # pasos de simulación entre fotos enviadas (30 por segundo)
 ARROWS = ("Left", "Right", "Up", "Down")
+ACTION_KEYS = ARROWS + ("space",)       # teclas que maneja el motor (Espacio: disparar)
 MIRROR = {"Left": "Right", "Right": "Left", "Up": "Down", "Down": "Up"}
 
 
@@ -60,9 +61,9 @@ class Runner:
     # --- entrada
 
     def key(self, keysym, down):
-        if keysym not in ARROWS:
+        if keysym not in ACTION_KEYS:
             return
-        k = MIRROR[keysym] if self.flip else keysym
+        k = MIRROR.get(keysym, keysym) if self.flip else keysym
         if not down:
             self.keys.discard(k)
             return
@@ -87,7 +88,7 @@ class Runner:
         if not self.is_host or not self.running:
             return
         opp = 1 - self.me
-        if msg.get("k") in ARROWS:
+        if msg.get("k") in ACTION_KEYS:
             self.logic.press(opp, msg["k"])
         if "s" in msg:
             self.logic.apply_local(opp, msg["s"])

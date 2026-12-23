@@ -29,7 +29,8 @@ class Option:
 
 
 class GameSpec:
-    def __init__(self, id, name, blurb, logic, view, options=(), icon=None, realtime=False):
+    def __init__(self, id, name, blurb, logic, view, options=(), icon=None, realtime=False,
+                 coop=False):
         self.id = id
         self.name = name
         self.blurb = blurb
@@ -41,6 +42,9 @@ class GameSpec:
         # fotos del estado. La interfaz que implementan Logic y View está
         # descrita en hub/realtime.py.
         self.realtime = realtime
+        # Cooperativo: los dos juegan del mismo lado. Logic expone won (bool),
+        # result_text(), progress() (número a mejorar, ej. la oleada) y progress_label(n).
+        self.coop = coop
 
     def default_idx(self):
         return {o.key: o.default for o in self.options}
