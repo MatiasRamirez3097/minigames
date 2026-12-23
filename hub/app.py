@@ -28,7 +28,7 @@ from core.theme import (BG, DIM, F_BIG, F_KEY, F_LOG, F_NAME, F_OPT, F_SCORE,
 from games import BY_ID, GAMES
 from hub.realtime import Runner, action_key
 
-VERSION = "7.0"
+VERSION = "8.0"
 GAME_W, GAME_H = 540, 405
 F_LIST = (F_OPT[0], 13)   # lista de juegos del selector, un poco más chica que las opciones del menú
 
