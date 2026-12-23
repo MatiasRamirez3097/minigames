@@ -78,7 +78,7 @@ class App:
 
         self.root.bind("<Key>", self._on_key)
         self.root.bind("<KeyRelease>", self._on_key_release)
-        self.root.bind("<FocusOut>", lambda e: self.runner and self.runner.release_all())
+        self.root.bind("<FocusOut>", self._on_focus_out)
         self.root.protocol("WM_DELETE_WINDOW", self.quit)
         self.root.after(50, self._poll)
         self.root.after(40, self._pulse)
@@ -124,13 +124,13 @@ class App:
     def title(self, parent, text, color=TEXT):
         self.label(parent, spaced(text), color, F_SUB, pady=(0, 18))
 
-    def button(self, parent, key, text, command, anchor="center", color=TEXT, **pack):
+    def button(self, parent, key, text, command, anchor="center", color=TEXT, font=F_OPT, **pack):
         """Opción: tecla tenue a la izquierda y texto; se ilumina al pasar el mouse."""
         row = tk.Frame(parent, bg=BG, cursor="hand2")
         row.pack(anchor=anchor, **pack)
         key_lbl = tk.Label(row, text=key.upper(), fg=DIM, bg=BG, font=F_KEY, width=6)
         key_lbl.pack(side="left")
-        txt = tk.Label(row, text=text, fg=color, bg=BG, font=F_OPT)
+        txt = tk.Label(row, text=text, fg=color, bg=BG, font=font)
         txt.pack(side="left")
 
         def on(_):
@@ -206,6 +206,18 @@ class App:
         action = self.keymap.get(key)
         if action:
             action()
+
+    def _on_focus_out(self, _event):
+        # Si la ventana entera pierde el foco, las teclas apretadas no van a recibir su
+        # "soltar": se liberan todas. Un cambio de foco dentro de la ventana no cuenta.
+        def check():
+            try:
+                if self.runner is not None and self.root.focus_displayof() is None:
+                    self.runner.release_all()
+            except (tk.TclError, KeyError):
+                if self.runner is not None:
+                    self.runner.release_all()
+        self.root.after(30, check)
 
     def _on_key_release(self, event):
         if self.runner is not None and event.keysym in ARROWS:
@@ -535,7 +547,8 @@ class App:
         self.me_rematch = self.opp_rematch = False
         self._clear_main()
         self.refresh_header()
-        col = self.column(self.main, rely=0.45)
+        col = self.column(self.main, rely=0.5)
+        self.root.after(20, lambda: self._fit_column(col))
 
         if self.peer_gone:
             self.status_row(col, pady=(0, 10))
@@ -544,9 +557,10 @@ class App:
             return
 
         if self.is_host:
-            self.title(col, "elegí un juego", P_COLOR[self.me])
+            text, color = "elegí un juego", P_COLOR[self.me]
         else:
-            self.title(col, f"{self.pname(self.opp)} está eligiendo", P_COLOR[self.opp])
+            text, color = f"{self.pname(self.opp)} está eligiendo", P_COLOR[self.opp]
+        self.label(col, spaced(text), color, F_SUB, pady=(0, 8))
 
         top = tk.Frame(col, bg=BG)
         top.pack(anchor="w")
@@ -564,10 +578,10 @@ class App:
             if self.is_host:
                 row = self.button(games_box, str(n), spec.name,
                                   lambda s=spec: self._select_game(s),
-                                  anchor="w", color=color, pady=(4, 0))
+                                  anchor="w", color=color, pady=(0, 0))
             else:
                 row = tk.Frame(games_box, bg=BG)
-                row.pack(anchor="w", pady=(4, 0))
+                row.pack(anchor="w", pady=(0, 0))
                 tk.Label(row, text="", bg=BG, font=F_KEY, width=6).pack(side="left")
                 tk.Label(row, text=spec.name, fg=color, bg=BG, font=F_OPT).pack(side="left")
             record = f"   {sc[self.me]} · {sc[self.opp]}" if sum(sc) else ""
@@ -579,20 +593,28 @@ class App:
             return
 
         sub = tk.Frame(col, bg=BG)
-        sub.pack(anchor="w", pady=(14, 0))
+        sub.pack(anchor="w", pady=(8, 0))
         tk.Label(sub, text="", bg=BG, font=F_KEY, width=6).pack(side="left")
         tk.Label(sub, text=self.spec.blurb, fg=DIM, bg=BG, font=F_SMALL).pack(side="left")
 
         opts = tk.Frame(col, bg=BG)
-        opts.pack(anchor="w", pady=(10, 0))
+        opts.pack(anchor="w", pady=(4, 0))
         idx = self.opt_idx[self.spec.id]
         for key, opt in zip("zxc", self.spec.options):
             value = opt.choices[idx[opt.key]][0]
             row = self.button(opts, key, f"‹ {value} ›", lambda o=opt: self._cycle_option(o),
-                              anchor="w", pady=1)
+                              anchor="w", font=F_TEXT, pady=1)
             tk.Label(row, text=f"   {opt.label}", fg=DIM, bg=BG, font=F_SMALL).pack(side="left")
         self.button(col, "enter", "jugar", lambda: self.host_start(self.spec),
-                    anchor="w", color=P_COLOR[self.me], pady=(18, 0))
+                    anchor="w", color=P_COLOR[self.me], pady=(10, 0))
+
+    def _fit_column(self, col):
+        """Si la columna no entra centrada, la pega arriba para que no se corte el título."""
+        try:
+            if col.winfo_reqheight() > self.main.winfo_height():
+                col.place_configure(rely=0, anchor="n")
+        except tk.TclError:
+            pass
 
     def _select_game(self, spec):
         if self.spec is spec:

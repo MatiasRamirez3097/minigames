@@ -120,3 +120,27 @@ def motos(c, s):
         lines = [(*pt(*a), *pt(*b)) for a, b in zip(path, path[1:])]
         glow_lines(c, lines, color, 2)
         glow_dot(c, *pt(*path[-1]), k * 0.45, color)
+
+
+def hockey(c, s):
+    m = s * 0.12
+    w, h = s - 2 * m, s - 2 * m
+    g = w * 0.36
+    cx = s / 2
+    glow_lines(c, [(m, m, m, s - m), (s - m, m, s - m, s - m),
+                   (m, m, cx - g / 2, m), (cx + g / 2, m, s - m, m),
+                   (m, s - m, cx - g / 2, s - m), (cx + g / 2, s - m, s - m, s - m)],
+               GRID, 1.5, 0.55)
+    glow_lines(c, [(cx - g / 2, m, cx + g / 2, m)], O, 1.2, 0.5)
+    glow_lines(c, [(cx - g / 2, s - m, cx + g / 2, s - m)], X, 1.2, 0.5)
+    faint = mix(BG, GRID, 0.18)
+    c.create_line(m, s / 2, s - m, s / 2, fill=faint)
+    r = w * 0.16
+    c.create_oval(cx - r, s / 2 - r, cx + r, s / 2 + r, outline=faint)
+    for x, y, color, r in ((s * 0.42, s * 0.76, X, w * 0.085), (s * 0.6, s * 0.24, O, w * 0.085)):
+        c.create_oval(x - r * 1.5, y - r * 1.5, x + r * 1.5, y + r * 1.5, fill=mix(BG, color, 0.15),
+                      outline="")
+        c.create_oval(x - r, y - r, x + r, y + r, fill=color, outline="")
+        c.create_oval(x - r * 0.4, y - r * 0.4, x + r * 0.4, y + r * 0.4,
+                      fill=mix(color, "#ffffff", 0.6), outline="")
+    glow_dot(c, s * 0.5, s * 0.6, w * 0.05, "#e8f4ff")
