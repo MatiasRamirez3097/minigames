@@ -35,8 +35,17 @@ En motos de luz las flechas giran la moto; en hockey de aire mueven el mazo.
 En artillería: `←` `→` ángulo, `↑` `↓` potencia, `Espacio` dispara y `Tab` cambia de arma.
 En escuadrón: flechas para moverte y `Espacio` para disparar.
 En nebulosa: flechas para moverte, `Espacio` mantenido dispara y `Shift` lanza el pulso
-(borra las balas enemigas). La sala guarda la mejor
-oleada (o sector) alcanzado en vez de victorias.
+(borra las balas enemigas).
+En los cooperativos (escuadrón, nebulosa) la sala guarda la mejor oleada (o sector)
+alcanzado en vez de victorias.
+
+### Sonido
+
+`S` prende y apaga el sonido en cualquier pantalla (la preferencia se guarda en
+`%APPDATA%\minijuegos-lan\prefs.json`). En el menú, `4` abre una pantalla para escuchar
+todos los efectos uno por uno. Los efectos se sintetizan por código al arrancar (no hay
+archivos de audio) y un mezclador propio los manda a Windows, así suenan varios a la vez.
+Cada PC hace sonar lo que ve: el sonido no viaja por la red.
 
 Las dos PCs tienen que usar la **misma versión**: si no, la sala avisa y no deja jugar.
 
@@ -81,7 +90,8 @@ el rival ve tu cañón moverse (`peek`, que no cuenta como jugada).
 
 ```
 main.py         punto de entrada
-core/           net.py (TCP + descubrimiento UDP), fx.py (brillo y animaciones), theme.py
+core/           net.py (TCP + descubrimiento UDP), fx.py (brillo y animaciones), theme.py,
+                sound.py (efectos sintetizados y mezclador)
 hub/app.py      menú, conexión y sala
 hub/realtime.py motor de los juegos en tiempo real
 games/          base.py (interfaz común), un archivo por juego, icons.py

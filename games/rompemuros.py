@@ -18,6 +18,7 @@ import math
 import random
 import time
 
+from core.sound import sound
 from core.fx import glow_lines, mix
 from core.theme import BG, DIM, GRID, P_COLOR, UI
 from games.base import GameLogic, GameSpec, GameView, Option
@@ -518,19 +519,23 @@ class View(GameView):
                 kind = ev[0]
                 if kind == "brick":
                     _, x, y, owner = ev
+                    sound.play("brick")
                     self.fx.burst([self.tx(x, y)], P_COLOR[owner], count=10, speed=(20, 80),
                                   spread=0.02, life=(0.25, 0.6))
                 elif kind == "wall":
                     _, x, y, p = ev
+                    sound.play("brick")
                     cx, cy = self.tx(x, y)
                     self.fx.burst([(cx, cy)], P_COLOR[p], count=14, speed=(30, 100),
                                   spread=0.02, life=(0.3, 0.7))
                     self.fx.ripple(cx, cy, P_COLOR[p], 4, 26 * self.s, dur=0.4)
                 elif kind == "hit":
                     _, x, y, p = ev
+                    sound.play("hit_soft")
                     self.fx.ripple(*self.tx(x, y), P_COLOR[p], 3, 18 * self.s, dur=0.35)
                 elif kind == "goal":
                     _, scorer, x = ev
+                    sound.play("goal")
                     edge = 0 if scorer == 0 else H
                     cx, cy = self.tx(x, edge)
                     self.fx.ripple(cx, cy, P_COLOR[scorer], 6, 120 * self.s, dur=0.9)
@@ -538,6 +543,7 @@ class View(GameView):
                     self._float_text("¡gol!", P_COLOR[scorer], *self.tx(W / 2, H / 2))
                 elif kind == "pow":
                     _, power, p = ev
+                    sound.play("powerup")
                     x = self.logic.pad_x[p]
                     y = PAD_Y[p] - 18 if p == 0 else PAD_Y[p] + 26
                     self._float_text(POWER_NAME.get(power, power), P_COLOR[p], *self.tx(x, y))

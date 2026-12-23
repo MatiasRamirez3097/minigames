@@ -14,6 +14,7 @@ Uso: sound.play("nombre"), sound.toggle(), sound.enabled.
 """
 
 import array
+import collections
 import json
 import math
 import os
@@ -161,7 +162,7 @@ def _bank():
         2400, 0.02, "noise", 0.15)), 0.6, 0.04, 2, 3)
     add("drop", lambda k: tone(900, 0.16, "tri", 0.4, 300), 0.45, 0.05, 2)
     add("land", lambda k: mix(tone(140 * j(k), 0.14, "sine", 0.8, 70),
-                              tone(900, 0.05, "noise", 0.25, crush=1)), 0.75, 0.05, 2, 3)
+                              tone(900, 0.05, "noise", 0.25, crush=1)), 0.42, 0.05, 2, 3)
     add("line", lambda k: tone(660 * j(k), 0.07, "pulse", 0.35, 990), 0.45, 0.04, 2, 3)
     add("box", lambda k: seq([E5, G5, C6], "pulse", 0.3, 0.05), 0.55, 0.08)
     add("reveal", lambda k: tone(1200 * j(k), 0.035, "tri", 0.5, 900), 0.35, 0.02, 3, 3)
@@ -187,13 +188,13 @@ def _bank():
 
     # disparos y explosiones
     add("shot", lambda k: tone(1400 * j(k), 0.07, "square", 0.3, 500), 0.28, 0.05, 3, 3)
-    add("shot_soft", lambda k: tone(1800 * j(k), 0.04, "pulse", 0.25, 900), 0.16, 0.07, 2, 3)
+    add("shot_soft", lambda k: tone(1800 * j(k), 0.04, "pulse", 0.25, 900), 0.24, 0.07, 2, 3)
     add("enemy_shot", lambda k: tone(520 * j(k), 0.06, "pulse", 0.3, 300), 0.2, 0.08, 2, 3)
     add("missile", lambda k: tone(300, 0.18, "noise", 0.4, 1500, crush=1), 0.25, 0.15, 2)
     add("laser", lambda k: tone(220, 0.12, "saw", 0.3, 230, vibrato=0.04, vib_rate=30,
                                 release=0.6), 0.22, 0.1, 1)
     add("boom_small", lambda k: mix(tone(1500 * j(k), 0.22, "noise", 0.6, 120, crush=1),
-                                    tone(130 * j(k), 0.18, "sine", 0.5, 50)), 0.5, 0.04, 4, 3)
+                                    tone(130 * j(k), 0.18, "sine", 0.5, 50)), 0.36, 0.04, 4, 3)
     add("boom_big", lambda k: mix(tone(900 * j(k), 0.6, "noise", 0.7, 50, crush=1,
                                        release=1.2),
                                   tone(90, 0.5, "sine", 0.7, 35)), 0.85, 0.1, 3, 2)
@@ -322,6 +323,7 @@ class Sound:
         self.blocks = 0
         self.mix_time = 0.0
         self.rng = random.Random()
+        self.counts = collections.Counter()     # sonidos que llegaron a sonar (diagnóstico)
         self._load_prefs()
 
     # preferencias
@@ -414,6 +416,7 @@ class Sound:
                 self.voices.pop(0)
             pcm = variants[self.rng.randrange(len(variants))]
             self.voices.append([pcm, 0, gain * MASTER, name])
+            self.counts[name] += 1
         self.last[name] = now
 
     def _mix(self):

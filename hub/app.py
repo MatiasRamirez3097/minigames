@@ -85,7 +85,6 @@ class App:
         # Indicador de sonido, siempre visible en la esquina; S lo prende y lo apaga.
         self.sound_label = tk.Label(self.root, text="", fg=DIM, bg=BG, font=F_SMALL,
                                     cursor="hand2")
-        self.sound_label.place(relx=1.0, rely=1.0, x=-12, y=-8, anchor="se")
         self.sound_label.bind("<Button-1>", lambda e: self.toggle_sound())
         self._sound_text()
         self.root.protocol("WM_DELETE_WINDOW", self.quit)
@@ -94,6 +93,11 @@ class App:
         self.show_menu()
 
     def _sound_text(self):
+        # Abajo a la derecha; en la sala va a la izquierda, porque a la derecha está el chat.
+        if getattr(self, "state", "") == "sala":
+            self.sound_label.place(relx=0.0, rely=1.0, x=12, y=-8, anchor="sw")
+        else:
+            self.sound_label.place(relx=1.0, rely=1.0, x=-12, y=-8, anchor="se")
         self.sound_label.configure(text="S  sonido " + ("sí" if sound.enabled else "no"),
                                    fg=DIM if sound.enabled else FAINT)
         self.sound_label.lift()
@@ -101,6 +105,8 @@ class App:
     def toggle_sound(self):
         sound.toggle()
         self._sound_text()
+        if self.state == "sounds":
+            self.show_sounds()               # actualizar el aviso de sonido apagado
 
     def run(self):
         self.root.mainloop()
@@ -117,6 +123,8 @@ class App:
             child.destroy()
         if parent is None:
             self.state = state
+            if hasattr(self, "sound_label"):
+                self._sound_text()
         self.keymap = {}
         self.status_text_label = None
         self.status_dot = None
@@ -283,23 +291,75 @@ class App:
         from games.tateti import Logic as DemoLogic, View as DemoView
         _Demo(col, DemoLogic, DemoView).view.canvas.pack(pady=(0, 2))
         self.label(col, "minijuegos", mix(TEXT, "#ffffff", 0.4), F_TITLE)
-        self.label(col, spaced("lan · p2p"), DIM, F_SUB, pady=(0, 22))
+        self.label(col, spaced("lan · p2p"), DIM, F_SUB, pady=(0, 14))
 
         self.label(col, "tu nombre", DIM, F_SMALL)
         wrap, ent = self.entry(col, self.name_var, 18)
-        wrap.pack(pady=(2, 22))
+        wrap.pack(pady=(2, 14))
         ent.bind("<Return>", lambda e: self.root.focus_set())
 
         opts = tk.Frame(col, bg=BG)
         opts.pack()
-        self.button(opts, "1", "crear sala", self.start_host, anchor="w", pady=3)
-        self.button(opts, "2", "buscar en la red", self.show_lobby, anchor="w", pady=3)
-        self.button(opts, "3", "conectar por IP", self.show_manual, anchor="w", pady=3)
-        self.button(opts, "q", "salir", self.quit, anchor="w", pady=3)
+        self.button(opts, "1", "crear sala", self.start_host, anchor="w", pady=2)
+        self.button(opts, "2", "buscar en la red", self.show_lobby, anchor="w", pady=2)
+        self.button(opts, "3", "conectar por IP", self.show_manual, anchor="w", pady=2)
+        self.button(opts, "4", "probar sonidos", self.show_sounds, anchor="w", pady=2)
+        self.button(opts, "q", "salir", self.quit, anchor="w", pady=2)
 
         ips = net.local_ips()
         self.label(col, ips[0] if ips else "sin red detectada", FAINT if ips else WARN,
-                   F_SMALL, pady=(20, 0))
+                   F_SMALL, pady=(12, 0))
+        self.root.focus_set()
+
+    def show_sounds(self):
+        """Pantalla para escuchar todos los efectos, uno por uno."""
+        self._clear("sounds")
+        col = self.column()
+        self.title(col, "sonidos")
+        if not sound.ready:
+            self.label(col, "preparando…", DIM, F_SMALL)
+            self.root.after(200, lambda: self.state == "sounds" and self.show_sounds())
+            return
+        names = list(sound.bank)
+        cols = 5
+        grid = tk.Frame(col, bg=BG)
+        grid.pack(pady=(0, 16))
+        cells = []
+        sel = {"i": 0}
+
+        def paint():
+            for k, lbl in enumerate(cells):
+                lbl.configure(fg=P_COLOR[0] if k == sel["i"] else TEXT,
+                              bg=mix(BG, P_COLOR[0], 0.12) if k == sel["i"] else BG)
+
+        def play(k=None):
+            if k is not None:
+                sel["i"] = k
+            paint()
+            sound.play(names[sel["i"]])
+
+        def move(dx, dy):
+            i = sel["i"] + dx + dy * cols
+            if 0 <= i < len(names):
+                sel["i"] = i
+                paint()
+
+        for k, name in enumerate(names):
+            lbl = tk.Label(grid, text=name.replace("_", " "), fg=TEXT, bg=BG, font=F_SMALL,
+                           width=13, pady=3, cursor="hand2")
+            lbl.grid(row=k // cols, column=k % cols, padx=2, pady=1)
+            lbl.bind("<Button-1>", lambda e, k=k: play(k))
+            cells.append(lbl)
+        paint()
+        self.label(col, "flechas elegir    enter o espacio  escuchar    S  sonido sí/no    "
+                        "esc  volver", DIM, F_SMALL)
+        if not sound.enabled:
+            self.label(col, "el sonido está apagado: apretá S para prenderlo", WARN, F_SMALL,
+                       pady=(8, 0))
+        self.keymap.update({"left": lambda: move(-1, 0), "right": lambda: move(1, 0),
+                            "up": lambda: move(0, -1), "down": lambda: move(0, 1),
+                            "enter": play, "space": play,
+                            "esc": lambda: (sound.play("ui_back"), self.to_menu())})
         self.root.focus_set()
 
     def my_name(self):
@@ -1021,7 +1081,7 @@ class _Demo:
     def __init__(self, parent, Logic, View):
         self.Logic = Logic
         self.logic = Logic({}, 0, 0)
-        self.view = View(parent, self.logic, -1, lambda m: None, 160, 160)
+        self.view = View(parent, self.logic, -1, lambda m: None, 124, 124)
         self.view.lw = 2
         self.view.fx.motes = []
         self.step = 0

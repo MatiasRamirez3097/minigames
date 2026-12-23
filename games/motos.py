@@ -13,6 +13,7 @@ import math
 import time
 from collections import deque
 
+from core.sound import sound
 from core.fx import glow_dot, mix
 from core.theme import BG, DIM, GRID, P_COLOR, UI
 from games.base import GameLogic, GameSpec, GameView, Option
@@ -355,8 +356,26 @@ class View(GameView):
                 c.tag_raise(f"layer{i}")
             c.tag_raise("head")
 
+    def _sounds(self):
+        """Cuenta regresiva, largada y giros de tu moto, a partir del estado."""
+        lg = self.logic
+        prev = getattr(self, "_snd", None)
+        n = max(1, math.ceil(lg.pause / (READY_TICKS / 3))) if lg.phase == "ready" else 0
+        mine = lg.dirs[self.me] if self.me in (0, 1) else None
+        now = (lg.round, lg.phase, n, mine)
+        self._snd = now
+        if prev is None or lg.over:
+            return
+        if lg.phase == "ready" and n != prev[2]:
+            sound.play("countdown")
+        elif lg.phase != "ready" and prev[1] == "ready" and now[0] == prev[0]:
+            sound.play("go")
+        elif mine != prev[3] and lg.phase != "ready" and now[0] == prev[0]:
+            sound.play("turn")
+
     def draw(self, pos, local):
         c, lg, k = self.canvas, self.logic, self.cell
+        self._sounds()
         self._sync_trails()
         for p in (0, 1):
             seg, dot, r = self.head_items[p]
@@ -393,6 +412,7 @@ class View(GameView):
             try:
                 if ev[0] == "crash":
                     _, p, x, y = ev
+                    sound.play("crash")
                     cx, cy = self.center(x, y)
                     self.fx.burst([(cx, cy)], P_COLOR[p], count=40, speed=(30, 150),
                                   spread=0.03, life=(0.4, 1.0))

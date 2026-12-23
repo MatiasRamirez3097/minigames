@@ -14,6 +14,7 @@ simula el disco.
 import math
 import time
 
+from core.sound import sound
 from core.fx import glow_lines, mix
 from core.theme import BG, GRID, P_COLOR, UI
 from games.base import GameLogic, GameSpec, GameView, Option
@@ -354,6 +355,7 @@ class View(GameView):
                 kind = ev[0]
                 if kind == "hit":
                     _, x, y, p, k = ev
+                    sound.play("hit_hard" if k > 0.45 else "hit_soft", 0.6 + 0.5 * min(1, k))
                     cx, cy = self.tx(x, y)
                     self.fx.ripple(cx, cy, P_COLOR[p], PR * self.s, (PR + 18 + 30 * k) * self.s,
                                    dur=0.35)
@@ -362,10 +364,12 @@ class View(GameView):
                                       speed=(30, 120), spread=0.02, life=(0.2, 0.5))
                 elif kind == "wall":
                     _, x, y, k = ev
+                    sound.play("wall", 0.4 + 0.6 * min(1, k))
                     self.fx.burst([self.tx(x, y)], PUCK, count=int(4 + 8 * k), speed=(20, 80),
                                   spread=0.02, life=(0.15, 0.4))
                 elif kind == "goal":
                     _, scorer, x = ev
+                    sound.play("goal")
                     edge = 0 if scorer == 0 else H
                     cx, cy = self.tx(x, edge)
                     self.fx.ripple(cx, cy, P_COLOR[scorer], 6, 130 * self.s, dur=0.9)

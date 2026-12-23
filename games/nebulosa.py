@@ -20,6 +20,7 @@ import random
 import time
 import tkinter as tk
 
+from core.sound import sound
 from core.fx import mix
 from core.theme import BG, DIM, GRID, P_COLOR, TEXT, UI
 from games.base import GameLogic, GameSpec, GameView, Option
@@ -1253,9 +1254,33 @@ class View(GameView):
 
     # --- cuadro
 
+    def _loop_sounds(self, pos):
+        """Disparos, láser y rayo del jefe: se deducen del estado, no son eventos."""
+        keys = {k for k in pos if k[0] in "bx"}
+        new = keys - getattr(self, "_snd_bullets", keys)
+        self._snd_bullets = keys
+        kinds = {(k[0], pos[k][2]) for k in new}
+        if ("b", 0) in kinds:
+            sound.play("shot_soft")
+        if ("b", 1) in kinds:
+            sound.play("missile")
+        if any(k[0] == "x" for k in kinds):
+            sound.play("enemy_shot", 0.7)
+        if any(pos[k][6] for k in pos if k[0] == "s" and pos[k][2]):
+            sound.play("laser")
+        beam = pos["B"][6] if "B" in pos else 0
+        prev = getattr(self, "_snd_beam", 0)
+        if beam != prev:
+            if beam == 1:
+                sound.play("beam_warn")
+            elif beam == 2:
+                sound.play("beam")
+        self._snd_beam = beam
+
     def draw(self, pos, local):
         c, s, lg = self.canvas, self.s, self.logic
         now = time.monotonic()
+        self._loop_sounds(pos)
         el = now - self.started
         for img, items, speed in self.layers:              # estrellas
             off = (el * speed * s) % self.ch
@@ -1381,25 +1406,31 @@ class View(GameView):
                     x, y = self.t(ev[1], ev[2])
                     color = ENEMY_COLOR.get(ev[3], "#ffffff")
                     big = ev[3] in ("fragata", "torreta", "minador")
+                    sound.play("boom_big" if big else "boom_small")
                     self.fx.ripple(x, y, color, 3, (34 if big else 20) * s, dur=0.4)
                     self.fx.burst([(x, y)], color, count=26 if big else 12, speed=(30, 130),
                                   life=(0.2, 0.55))
                 elif kind == "down" and ev[1] in (0, 1):
+                    sound.play("player_down")
                     x, y = self.t(ev[2], ev[3])
                     self.fx.ripple(x, y, P_COLOR[ev[1]], 4, 50 * s, dur=0.6)
                     self.fx.burst([(x, y)], P_COLOR[ev[1]], count=40, speed=(30, 170))
                 elif kind == "pulse" and ev[1] in (0, 1):
+                    sound.play("pulse")
                     x, y = self.t(ev[2], ev[3])
                     self.fx.ripple(x, y, P_COLOR[ev[1]], 10, H * s, dur=0.7)
                     self.fx.ripple(x, y, "#ffffff", 4, H * s * 0.6, dur=0.5)
                 elif kind == "mine":
+                    sound.play("boom_small", 0.6)
                     x, y = self.t(ev[1], ev[2])
                     self.fx.ripple(x, y, ESHOT_COLOR[2], 3, 16 * s, dur=0.3)
                 elif kind == "part":
+                    sound.play("part_break")
                     x, y = self.t(ev[1], ev[2])
                     self.fx.ripple(x, y, "#ffffff", 4, 36 * s, dur=0.45)
                     self.fx.burst([(x, y)], "#ffd27a", count=30, speed=(30, 150))
                 elif kind == "bossdown":
+                    sound.play("boom_huge")
                     x, y = self.t(ev[1], ev[2])
                     color = BOSS_COLOR.get(ev[3], "#ffffff")
                     for k in range(3):
@@ -1410,19 +1441,24 @@ class View(GameView):
                     self.fx.burst(pts, color, count=90, speed=(40, 220), life=(0.4, 1.1))
                     self._float_text(f"{BOSS_NAME[ev[3]]} destruido", color)
                 elif kind == "pickup" and ev[1] in (0, 1):
+                    sound.play("pickup")
                     sh = self.logic.ships[ev[1]]
                     x, y = self.t(sh.x, sh.y)
                     self.fx.ripple(x, y, ITEM_COLOR.get(ev[2], TEXT), 4, 28 * s, dur=0.4)
                 elif kind == "absorb" and ev[1] in (0, 1):
+                    sound.play("absorb")
                     sh = self.logic.ships[ev[1]]
                     x, y = self.t(sh.x, sh.y)
                     self.fx.ripple(x, y, "#7fe8ff", 14 * s, 32 * s, dur=0.35)
                 elif kind == "sector":
+                    sound.play("wave")
                     self._float_text(f"sector {ev[1]}", TEXT)
                 elif kind == "boss" and ev[1] in BOSS_NAME:
+                    sound.play("alarm")
                     self._float_text(f"¡se acerca el {BOSS_NAME[ev[1]]}!",
                                      BOSS_COLOR[ev[1]])
                 elif kind == "clear":
+                    sound.play("box")
                     self._float_text("¡sector superado!", "#c8ff6a")
             except (TypeError, ValueError, IndexError, KeyError):
                 continue

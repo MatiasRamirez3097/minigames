@@ -17,6 +17,7 @@ import time
 import tkinter as tk
 from collections import deque
 
+from core.sound import sound
 from core.fx import glow_lines, mix
 from core.theme import BG, DIM, GRID, P_COLOR, TEXT, UI
 from games.base import GameLogic, GameSpec, GameView, Option
@@ -978,8 +979,20 @@ class View(GameView):
 
     # --- cuadro
 
+    def _shot_sounds(self, pos):
+        """Disparos nuevos desde el cuadro anterior (no viajan como eventos)."""
+        keys = {k for k in pos if k[0] == "b"}
+        new = keys - getattr(self, "_snd_bullets", keys)
+        self._snd_bullets = keys
+        sides = {pos[k][2] for k in new}
+        if "p" in sides:
+            sound.play("shot")
+        if "e" in sides:
+            sound.play("enemy_shot")
+
     def draw(self, pos, local):
         lg, c, now = self.logic, self.canvas, time.monotonic()
+        self._shot_sounds(pos)
         self._sync_walls()
         pulse = 1 + 0.18 * math.sin(now * 6)
         seen = set()
@@ -1100,40 +1113,49 @@ class View(GameView):
             try:
                 kind = ev[0]
                 if kind == "brick":
+                    sound.play("brick")
                     self.fx.burst([self.t(ev[1], ev[2])], BRICK, count=7, speed=(20, 70),
                                   spread=0.02, life=(0.15, 0.4))
                 elif kind == "steel":
+                    sound.play("hit_hard")
                     self.fx.burst([self.t(*tile_center(ev[1], ev[2]))], STEEL, count=16,
                                   speed=(30, 110), spread=0.02, life=(0.2, 0.5))
                 elif kind == "clash":
                     x, y = self.t(ev[1], ev[2])
                     self.fx.ripple(x, y, TEXT, 2, 14 * s, dur=0.25)
                 elif kind == "dent":
+                    sound.play("hit_hard")
                     x, y = self.t(ev[1], ev[2])
                     self.fx.ripple(x, y, "#ffffff", 4, 18 * s, dur=0.25)
                 elif kind == "boom":
                     x, y = self.t(ev[1], ev[2])
                     color = ENEMY_COLOR.get(ev[3], "#ffffff")
                     big = ev[3] == "jefe"
+                    sound.play("boom_big" if big else "boom_small")
                     self.fx.ripple(x, y, color, 4, (60 if big else 30) * s, dur=0.5)
                     self.fx.burst([(x, y)], color, count=50 if big else 22, speed=(30, 140),
                                   life=(0.25, 0.7))
                 elif kind == "down" and ev[1] in (0, 1):
+                    sound.play("player_down")
                     p = self.logic.players[ev[1]]
                     x, y = self.t(p.x, p.y)
                     self.fx.ripple(x, y, P_COLOR[ev[1]], 4, 40 * s, dur=0.6)
                     self.fx.burst([(x, y)], P_COLOR[ev[1]], count=36, speed=(30, 150))
                 elif kind == "absorb" and ev[1] in (0, 1):
+                    sound.play("absorb")
                     p = self.logic.players[ev[1]]
                     x, y = self.t(p.x, p.y)
                     self.fx.ripple(x, y, "#7fe8ff", (HALF + 5) * s, 26 * s, dur=0.35)
                 elif kind == "pickup" and ev[1] in (0, 1):
+                    sound.play("pickup")
                     p = self.logic.players[ev[1]]
                     x, y = self.t(p.x, p.y)
                     self.fx.ripple(x, y, POWER_COLOR.get(ev[2], TEXT), 4, 26 * s, dur=0.4)
                 elif kind == "wave":
+                    sound.play("wave")
                     self._float_text(f"oleada {ev[1]}", TEXT)
                 elif kind == "clear":
+                    sound.play("box")
                     self._float_text("¡oleada superada!", "#c8ff6a")
                 elif kind == "portal":
                     x, y = self.t(ev[1], ev[2])
