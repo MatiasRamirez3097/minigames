@@ -26,7 +26,7 @@ from core.theme import (BG, DIM, F_BIG, F_KEY, F_LOG, F_NAME, F_OPT, F_SCORE,
                         F_SMALL, F_SUB, F_TEXT, F_TITLE, FAINT, P_COLOR, TEXT,
                         UI, WARN, spaced)
 from games import BY_ID, GAMES
-from hub.realtime import ACTION_KEYS, Runner
+from hub.realtime import Runner, action_key
 
 VERSION = "7.0"
 GAME_W, GAME_H = 540, 405
@@ -192,7 +192,7 @@ class App:
             if event.keysym == "Escape" and self.state == "sala":
                 self.root.focus_set()
             return
-        if self.runner is not None and event.keysym in ACTION_KEYS:
+        if self.runner is not None and action_key(event.keysym):
             self.runner.key(event.keysym, True)
             return
         if self.view is not None and self.view.keysym(event.keysym, True):
@@ -225,7 +225,7 @@ class App:
     def _on_key_release(self, event):
         if isinstance(event.widget, tk.Entry):
             return
-        if self.runner is not None and event.keysym in ACTION_KEYS:
+        if self.runner is not None and action_key(event.keysym):
             self.runner.key(event.keysym, False)
         elif self.view is not None:
             self.view.keysym(event.keysym, False)
