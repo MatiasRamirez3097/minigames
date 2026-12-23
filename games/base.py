@@ -91,6 +91,9 @@ class GameView:
     animated = False   # True si el juego se redibuja entero en cada cuadro
     ambient = 22       # partículas de polvo de fondo (0 en tableros que llenan el canvas)
     hint = ""          # ayuda extra del juego para mostrar bajo el tablero
+    # Mientras una jugada se está animando no se puede jugar, y la sala espera a que
+    # termine para mostrar el resultado (llamando a on_idle).
+    animating = False
 
     def __init__(self, parent, logic, me, on_move, width, height):
         self.logic = logic
@@ -105,9 +108,14 @@ class GameView:
         self.canvas.bind("<Button-3>", lambda e: self.right_click_at(e.x, e.y))
         self.fx = Effects(self.canvas, ambient=self.ambient,
                           on_frame=self.on_frame if self.animated else None)
+        # Los asigna la sala:
+        self.on_idle = None    # on_idle(): terminó la animación de una jugada
+        self.on_peek = None    # on_peek(datos): mandar al rival una vista previa (no es jugada)
+        self.on_log = None     # on_log((jugador, texto si es mío, texto del otro con {}))
 
     def interactive(self):
-        return self.enabled and not self.logic.over and self.logic.turn == self.me
+        return (self.enabled and not self.animating and not self.logic.over
+                and self.logic.turn == self.me)
 
     def set_enabled(self, enabled):
         self.enabled = enabled
@@ -135,3 +143,16 @@ class GameView:
     def key(self, char):
         """Teclas numéricas durante la partida. Devuelve True si las usó."""
         return False
+
+    def keysym(self, sym, down):
+        """Teclas con nombre (flechas, espacio, Tab), al apretar y al soltar.
+        Devuelve True si las usó."""
+        return False
+
+    def peek(self, data):
+        """Vista previa que mandó el rival (por ejemplo, hacia dónde apunta)."""
+        pass
+
+    def finish_animation(self):
+        """Termina de golpe la animación en curso (llega otra jugada encima)."""
+        pass

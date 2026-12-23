@@ -144,3 +144,29 @@ def hockey(c, s):
         c.create_oval(x - r * 0.4, y - r * 0.4, x + r * 0.4, y + r * 0.4,
                       fill=mix(color, "#ffffff", 0.6), outline="")
     glow_dot(c, s * 0.5, s * 0.6, w * 0.05, "#e8f4ff")
+
+
+def artilleria(c, s):
+    import math as _m
+    m = s * 0.08
+    ground = [(x, s * 0.72 - s * 0.16 * _m.sin(x / s * 5.2 + 0.4) - s * 0.05 * _m.sin(x / s * 13))
+              for x in range(int(m), int(s - m) + 1, 4)]
+    flat = [v for xy in ground for v in xy]
+    c.create_polygon(*flat, s - m, s - m, m, s - m, fill=mix(BG, "#7fd4ff", 0.07), outline="")
+    glow_lines(c, [(*a, *b) for a, b in zip(ground, ground[1:])], "#7fd4ff", 1.5, 0.7)
+
+    def tank(x, color, ang):
+        y = min(gy for gx, gy in ground if abs(gx - x) < 8)
+        body = [(x - 9, y), (x + 9, y), (x + 6, y - 5), (x - 6, y - 5), (x - 9, y)]
+        a = _m.radians(ang)
+        lines = [(*p, *q) for p, q in zip(body, body[1:])]
+        lines.append((x, y - 6, x + _m.cos(a) * 13, y - 6 - _m.sin(a) * 13))
+        glow_lines(c, lines, color, 1.4, 0.8)
+        return x + _m.cos(a) * 13, y - 6 - _m.sin(a) * 13
+
+    sx, sy = tank(s * 0.2, X, 50)
+    tank(s * 0.8, O, 135)
+    arc = [(sx + i * 6, sy - i * 5.2 + i * i * 0.42) for i in range(0, 12)]
+    for (x0, y0), (x1, y1) in zip(arc, arc[1:]):
+        c.create_line(x0, y0, x1, y1, fill=mix(BG, X, 0.5), dash=(2, 3))
+    glow_dot(c, *arc[-1], s * 0.022, "#ffd27a")

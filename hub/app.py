@@ -30,6 +30,7 @@ from hub.realtime import ARROWS, Runner
 
 VERSION = "5.0"
 GAME_W, GAME_H = 540, 405
+F_LIST = (F_OPT[0], 13)   # lista de juegos del selector, un poco más chica que las opciones del menú
 
 
 def resource(rel):
@@ -194,6 +195,8 @@ class App:
         if self.runner is not None and event.keysym in ARROWS:
             self.runner.key(event.keysym, True)
             return
+        if self.view is not None and self.view.keysym(event.keysym, True):
+            return "break"            # que Tab no mueva el foco a otro campo
         if self.view is not None and event.char and self.view.key(event.char):
             return
         key = event.keysym.lower()
@@ -220,8 +223,12 @@ class App:
         self.root.after(30, check)
 
     def _on_key_release(self, event):
+        if isinstance(event.widget, tk.Entry):
+            return
         if self.runner is not None and event.keysym in ARROWS:
             self.runner.key(event.keysym, False)
+        elif self.view is not None:
+            self.view.keysym(event.keysym, False)
 
     def _teardown(self):
         """Cierra todo lo de red que esté activo."""
@@ -578,12 +585,12 @@ class App:
             if self.is_host:
                 row = self.button(games_box, str(n), spec.name,
                                   lambda s=spec: self._select_game(s),
-                                  anchor="w", color=color, pady=(0, 0))
+                                  anchor="w", color=color, font=F_LIST, pady=(0, 0))
             else:
                 row = tk.Frame(games_box, bg=BG)
                 row.pack(anchor="w", pady=(0, 0))
                 tk.Label(row, text="", bg=BG, font=F_KEY, width=6).pack(side="left")
-                tk.Label(row, text=spec.name, fg=color, bg=BG, font=F_OPT).pack(side="left")
+                tk.Label(row, text=spec.name, fg=color, bg=BG, font=F_LIST).pack(side="left")
             record = f"   {sc[self.me]} · {sc[self.opp]}" if sum(sc) else ""
             tk.Label(row, text=record, fg=DIM, bg=BG, font=F_SMALL).pack(side="left")
 
@@ -658,6 +665,11 @@ class App:
         self.hint_label.pack(pady=(2, 0))
         self.keymap["r"] = self.request_rematch
         self.keymap["m"] = self.host_menu
+        self.view.on_peek = self._send_peek
+        self.view.on_log = self._log_entry
+        self.peek_pending = self.peek_sent = None
+        self.peek_timer = None
+        self.desync_warned = False
         if spec.realtime:
             self.runner = Runner(self, self.logic, self.view, self.me, self.is_host, self.conn)
 
@@ -679,6 +691,10 @@ class App:
         self.info_label.configure(text=f"{info}{'     ' if info and extra else ''}{extra}")
 
         menu_hint = "   ·   M juegos" if self.is_host else ""
+        if self.view.animating and not self.peer_gone:
+            self.set_status("disparo en curso", TEXT)
+            self.hint_label.configure(text="T mensaje" + menu_hint + "   ·   esc salir")
+            return
         if self.peer_gone:
             self.set_status("conexión terminada", WARN)
             self.hint_label.configure(text="esc  volver al menú")
@@ -712,8 +728,49 @@ class App:
         if not self.logic.play(move, self.me):
             return
         self.conn.send("move", move=move)
+        self._send_sync()
         self.view.moved(move, self.me)
-        self._after_move()
+        self._after_move_when_idle()
+
+    def _after_move_when_idle(self):
+        """Si la jugada se está animando, el resultado se muestra cuando termina."""
+        if self.view.animating:
+            self.view.on_idle = self._after_move
+            self.refresh()
+        else:
+            self._after_move()
+
+    def _send_sync(self):
+        # El anfitrión manda una huella del estado tras cada jugada en los juegos que
+        # simulan física por su cuenta; el invitado la compara con la suya.
+        if self.is_host and self.conn and hasattr(self.logic, "digest"):
+            self.conn.send("sync", n=self.logic.nmoves, h=self.logic.digest())
+
+    def _send_peek(self, data):
+        """Vista previa para el rival, como mucho 20 veces por segundo."""
+        self.peek_pending = data
+        if self.peek_timer is None:
+            self._flush_peek()
+
+    def _flush_peek(self):
+        self.peek_timer = None
+        if self.peek_pending is None or self.peek_pending == self.peek_sent:
+            return
+        if self.conn and not self.peer_gone and self.mode == "game":
+            self.conn.send("peek", d=self.peek_pending)
+        self.peek_sent = self.peek_pending
+        self.peek_timer = self.root.after(50, self._flush_peek)
+
+    def _log_entry(self, entry):
+        if entry is None:
+            return
+        player, mine, other = entry
+        if player is None:
+            self.log_line(mine, "sys")
+        elif player == self.me:
+            self.log_line(mine, f"p{player}")
+        else:
+            self.log_line(other.format(self.pname(player)), f"p{player}")
 
     def _after_move(self):
         lg = self.logic
@@ -725,7 +782,8 @@ class App:
                 self.log_line("empate", "sys")
             else:
                 sc[lg.winner] += 1
-                who = "ganaste la ronda" if lg.winner == self.me else f"{self.pname(lg.winner)} gana la ronda"
+                who = ("ganaste la partida" if lg.winner == self.me
+                       else f"{self.pname(lg.winner)} gana la partida")
                 self.log_line(who, f"p{lg.winner}")
         self.refresh()
 
@@ -739,15 +797,7 @@ class App:
                 entry = self.logic.event_log(ev)
             except (TypeError, ValueError, IndexError):
                 entry = None
-            if entry is None:
-                continue
-            player, mine, other = entry
-            if player is None:
-                self.log_line(mine, "sys")
-            elif player == self.me:
-                self.log_line(mine, f"p{player}")
-            else:
-                self.log_line(other.format(self.pname(player)), f"p{player}")
+            self._log_entry(entry)
 
     def on_realtime_progress(self):
         self._after_move()
@@ -814,10 +864,22 @@ class App:
                 return
             move = msg.get("move")
             if self.logic.play(move, self.opp):
+                self._send_sync()
                 self.view.moved(move, self.opp)
-                self._after_move()
+                self._after_move_when_idle()
             else:
                 self.log_line(f"jugada inválida recibida ({move!r}), ignorada", "err")
+        elif kind == "peek":
+            if self.mode == "game" and self.view is not None:
+                self.view.peek(msg.get("d"))
+        elif kind == "sync":
+            if self.is_host or self.mode != "game" or not hasattr(self.logic, "digest"):
+                return
+            if msg.get("n") == self.logic.nmoves and msg.get("h") != self.logic.digest():
+                if not self.desync_warned:
+                    self.desync_warned = True
+                    self.log_line("las dos PCs quedaron con estados distintos: "
+                                  "volvé a la lista de juegos y empiecen otra ronda", "err")
         elif kind in ("state", "in"):
             if self.mode != "game" or self.runner is None:
                 return

@@ -134,7 +134,7 @@ class Logic(GameLogic):
 
     def _shoot(self, p, angle, power, weapon):
         shot = {
-            "player": p, "weapon": weapon, "wind": self.wind, "round": self.round,
+            "player": p, "weapon": weapon, "wind": self.wind, "round": self.round, "angle": angle,
             "pre_ground": list(self.ground), "pre_tanks": [tuple(t) for t in self.tanks],
             "pre_hp": list(self.hp), "paths": [], "blasts": [],
         }
@@ -253,4 +253,384 @@ class Logic(GameLogic):
         return hashlib.md5(data.encode()).hexdigest()[:12]
 
 
-SPEC = None   # se completa al final del archivo, cuando ya existe la vista
+# ---------------------------------------------------------------------- vista
+
+import bisect
+import time
+
+from core.fx import glow_lines, mix
+from core.theme import BG, DIM, GRID, P_COLOR, TEXT, UI
+from games.base import GameView
+
+TERRAIN = "#7fd4ff"
+ANGLE_SPEED = 55.0      # grados por segundo con la flecha apretada
+POWER_SPEED = 38.0      # potencia por segundo
+FALL_TIME = 0.35
+ROUND_HOLD = 1.7
+
+
+class View(GameView):
+    ambient = 0
+    hint = "← → ángulo  ·  ↑ ↓ potencia  ·  espacio disparar  ·  tab arma"
+
+    def __init__(self, parent, logic, me, on_move, width, height):
+        self.held = set()
+        self.weapon = "normal"
+        self.angle, self.power = (logic.aim[me] if me in (0, 1) else (45, 60))
+        self.peeked = {}                 # puntería del rival en vivo: p -> (ángulo, potencia, arma)
+        self.anim = None
+        self.disp_ground = None
+        self.last_frame = time.monotonic()
+        super().__init__(parent, logic, me, on_move, width, height)
+        self.canvas.configure(cursor="")
+        self.sx, self.sy = width / W, height / H
+        self._show_logic()
+        self.fx.animate(self._frame)     # bucle permanente: puntería, tanques y disparos
+
+    # --- coordenadas
+
+    def pt(self, x, y):
+        return x * self.sx, y * self.sy
+
+    # --- terreno
+
+    def _show_logic(self):
+        lg = self.logic
+        self.disp_ground = list(lg.ground)
+        self.disp_tanks = [tuple(t) for t in lg.tanks]
+        self.disp_hp = list(lg.hp)
+        self.disp_wind = lg.wind
+        self._draw_terrain()
+
+    def _draw_terrain(self):
+        c = self.canvas
+        c.delete("terrain")
+        g = self.disp_ground
+        pts = []
+        for x in range(0, W, 3):
+            pts += self.pt(x, g[x])
+        pts += self.pt(W - 1, g[W - 1])
+        fill = pts + [*self.pt(W, H), *self.pt(0, H)]
+        c.create_polygon(*fill, fill=mix(BG, TERRAIN, 0.07), outline="", tags="terrain")
+        for col, wd in ((mix(BG, TERRAIN, 0.12), 9), (mix(BG, TERRAIN, 0.35), 4),
+                        (TERRAIN, 1.6)):
+            c.create_line(*pts, fill=col, width=wd, tags="terrain")
+        c.tag_lower("terrain")
+
+    # --- entrada
+
+    def keysym(self, sym, down):
+        if sym not in ("Left", "Right", "Up", "Down", "space", "Tab"):
+            return False
+        if not down:
+            self.held.discard(sym)
+            return True
+        if sym in self.held:
+            return True                  # repetición automática del teclado
+        self.held.add(sym)
+        if not self.interactive():
+            return True
+        if sym == "space":
+            self.on_move([int(round(self.angle)), int(round(self.power)), self.weapon])
+        elif sym == "Tab":
+            self._next_weapon()
+        return True
+
+    def _next_weapon(self):
+        ammo = self.logic.ammo[self.me]
+        i = WEAPONS.index(self.weapon)
+        for k in range(1, len(WEAPONS) + 1):
+            w = WEAPONS[(i + k) % len(WEAPONS)]
+            if ammo[w] is None or ammo[w] > 0:
+                self.weapon = w
+                break
+        self._peek_out()
+
+    def _peek_out(self):
+        if self.on_peek and self.interactive():
+            self.on_peek([int(round(self.angle)), int(round(self.power)), self.weapon])
+
+    def peek(self, data):
+        if (isinstance(data, list) and len(data) == 3 and isinstance(data[0], int)
+                and isinstance(data[1], int) and data[2] in WEAPONS):
+            self.peeked[1 - self.me if self.me in (0, 1) else 1] = (
+                clamp(data[0], 0, 180), clamp(data[1], 10, 100), data[2])
+
+    # --- jugadas
+
+    def moved(self, move, player):
+        self.finish_animation()
+        shot = self.logic.last_shot
+        self.peeked.pop(player, None)
+        if player == self.me:
+            self.angle, self.power = move[0], move[1]
+        self.anim = {"shot": shot, "start": time.monotonic(), "applied": 0,
+                     "hp": list(shot["pre_hp"]), "trail_t": 0.0, "phase": "fly"}
+        self.disp_ground = list(shot["pre_ground"])
+        self.disp_tanks = list(shot["pre_tanks"])
+        self.disp_hp = list(shot["pre_hp"])
+        self.disp_wind = shot["wind"]
+        self._draw_terrain()
+        self.animating = True
+
+    def finish_animation(self):
+        if self.anim is None:
+            return
+        self.anim = None
+        self.animating = False
+        self._show_logic()
+        self._fix_weapon()
+        if self.on_idle:
+            cb, self.on_idle = self.on_idle, None
+            cb()
+
+    def _fix_weapon(self):
+        if self.me not in (0, 1):
+            return
+        left = self.logic.ammo[self.me][self.weapon]
+        if left is not None and left <= 0:
+            self.weapon = "normal"
+
+    def set_enabled(self, enabled):
+        self.enabled = enabled
+
+    def redraw(self):
+        pass
+
+    # --- cuadro a cuadro
+
+    def _frame(self, c, now):
+        dt = min(0.1, now - self.last_frame)
+        self.last_frame = now
+        if self.anim is not None:
+            self._step_anim(c, now)
+        elif self.interactive():
+            self._steer(dt)
+        self._draw_tanks(c)
+        self._draw_hud(c)
+        return True
+
+    def _steer(self, dt):
+        before = (int(round(self.angle)), int(round(self.power)))
+        h = self.held
+        # El ángulo se mide como en matemática: ← lo abre hacia la izquierda.
+        self.angle = clamp(self.angle + (("Left" in h) - ("Right" in h)) * ANGLE_SPEED * dt, 0, 180)
+        self.power = clamp(self.power + (("Up" in h) - ("Down" in h)) * POWER_SPEED * dt, 10, 100)
+        if (int(round(self.angle)), int(round(self.power))) != before:
+            self._peek_out()
+
+    def _step_anim(self, c, now):
+        a = self.anim
+        shot = a["shot"]
+        t = now - a["start"]
+        blasts = shot["blasts"]
+        # Explosiones que ya ocurrieron: cráter, daño y efectos.
+        while a["applied"] < len(blasts) and blasts[a["applied"]][0] <= t:
+            bt, bx, by, br, hurt = blasts[a["applied"]]
+            a["applied"] += 1
+            self._carve(bx, by, br)
+            for p in (0, 1):
+                a["hp"][p] -= hurt[p]
+            self.disp_hp = list(a["hp"])
+            self._explode(bx, by, br, shot["weapon"], hurt)
+        # Proyectiles en vuelo, con su estela.
+        flying = False
+        for path in shot["paths"]:
+            if not path or t < path[0][0]:
+                flying = flying or bool(path)
+                continue
+            times = [p[0] for p in path]
+            i = bisect.bisect_right(times, t)
+            if i >= len(path):
+                continue
+            flying = True
+            t0, x0, y0 = path[i - 1]
+            t1, x1, y1 = path[i]
+            k = (t - t0) / max(1e-6, t1 - t0)
+            x, y = x0 + (x1 - x0) * k, y0 + (y1 - y0) * k
+            trail = [self.pt(px, py) for _, px, py in path[max(0, i - 24):i]] + [self.pt(x, y)]
+            color = P_COLOR[shot["player"]]
+            if len(trail) > 1:
+                flat = [v for xy in trail for v in xy]
+                c.create_line(*flat, fill=mix(BG, color, 0.35), width=2, tags="fx")
+            if y < 0:                    # fuera de la pantalla por arriba: flechita
+                px, _ = self.pt(x, 0)
+                c.create_polygon(px - 5, 9, px + 5, 9, px, 2, fill=color, outline="", tags="fx")
+            else:
+                cx, cy = self.pt(x, y)
+                for col, r in ((mix(BG, color, 0.3), 5), (mix(color, "#ffffff", 0.7), 2.2)):
+                    c.create_oval(cx - r, cy - r, cx + r, cy + r, fill=col, outline="", tags="fx")
+        end = shot["duration"] + 0.15
+        if t < end or flying:
+            return
+        # Caída de los tanques al suelo nuevo.
+        k = (t - end) / FALL_TIME
+        pre, post = shot["pre_tanks"], shot["post_tanks"]
+        self.disp_tanks = [(post[p][0], pre[p][1] + (post[p][1] - pre[p][1]) * min(1.0, k))
+                           for p in (0, 1)]
+        if k < 1:
+            return
+        if shot["round_end"] is not None:
+            if a["phase"] != "hold":
+                a["phase"] = "hold"
+                a["hold"] = now
+                self._round_over(shot["round_end"])
+            if now - a["hold"] < ROUND_HOLD and not self.logic.over:
+                return
+        self.finish_animation()
+
+    def _carve(self, bx, by, r):
+        g = self.disp_ground
+        for x in range(max(0, int(bx - r)), min(W, int(bx + r) + 1)):
+            dy = math.sqrt(max(0.0, r * r - (x - bx) ** 2))
+            bottom = min(FLOOR, by + dy)
+            if g[x] < bottom:
+                g[x] = bottom
+        self._draw_terrain()
+
+    def _explode(self, bx, by, r, weapon, hurt):
+        cx, cy = self.pt(bx, by)
+        color = "#ffd27a" if weapon != "excavadora" else TERRAIN
+        self.fx.burst([(cx, cy)], color, count=int(14 + r * 0.8), speed=(30, 40 + r * 3),
+                      spread=0.03, life=(0.3, 0.9))
+        self.fx.ripple(cx, cy, color, 3, r * 1.4 * self.sx, dur=0.55, strength=0.8)
+        born = time.monotonic()
+        rr = r * self.sx
+
+        def flash(c, now):
+            k = (now - born) / 0.28
+            if k >= 1:
+                return False
+            rad = rr * (0.5 + 0.6 * k)
+            c.create_oval(cx - rad, cy - rad, cx + rad, cy + rad,
+                          fill=mix(BG, "#fff3d6", 0.85 * (1 - k)), outline="", tags="fx")
+            return True
+
+        self.fx.animate(flash)
+        for p in (0, 1):
+            if hurt[p]:
+                tx, ty = self.disp_tanks[p]
+                self._float_text(f"-{hurt[p]}", P_COLOR[p], *self.pt(tx, ty - 30), size=12)
+
+    def _round_over(self, winner):
+        if winner in (0, 1):
+            mine = winner == self.me
+            if self.on_log:
+                self.on_log((winner, "ronda tuya", "ronda para {}"))
+            text = "ronda tuya" if mine else "ronda perdida"
+            color = P_COLOR[winner]
+        else:
+            if self.on_log:
+                self.on_log((None, "ronda empatada: cayeron los dos", None))
+            text, color = "empate", GRID
+        if not self.logic.over:
+            self._float_text(text, color, *self.pt(W / 2, H * 0.3), size=20, life=ROUND_HOLD)
+
+    def _float_text(self, text, color, x, y, size=14, life=1.1):
+        born = time.monotonic()
+        font = (UI, size, "bold")
+
+        def anim(c, now):
+            t = (now - born) / life
+            if t >= 1:
+                return False
+            c.create_text(x, y - 18 * t, text=text, fill=mix(color, BG, t * t), font=font,
+                          tags="fx")
+            return True
+
+        self.fx.animate(anim)
+
+    # --- tanques y datos en pantalla
+
+    def _draw_tanks(self, c):
+        lg = self.logic
+        for p in (0, 1):
+            color = P_COLOR[p] if self.disp_hp[p] > 0 else mix(BG, P_COLOR[p], 0.35)
+            x, y = self.disp_tanks[p]
+            if p == self.me and self.anim is None:
+                angle = self.angle
+            elif p in self.peeked and self.anim is None and lg.turn == p:
+                angle = self.peeked[p][0]
+            elif self.anim is not None and self.anim["shot"]["player"] == p:
+                angle = self.anim["shot"]["angle"]
+            else:
+                angle = lg.aim[p][0]
+            a = math.radians(angle)
+            px, py = x, y - 8
+            body = [(x - TANK_HALF, y), (x + TANK_HALF, y), (x + 8, y - 6), (x - 8, y - 6),
+                    (x - TANK_HALF, y)]
+            dome = [(x - 6, y - 6), (x - 4, y - 10), (x + 4, y - 10), (x + 6, y - 6)]
+            barrel = [(px, py), (px + math.cos(a) * BARREL, py - math.sin(a) * BARREL)]
+            lines = []
+            for poly in (body, dome, barrel):
+                for (x0, y0), (x1, y1) in zip(poly, poly[1:]):
+                    lines.append((*self.pt(x0, y0), *self.pt(x1, y1)))
+            glow_lines(c, lines, color, 1.6, 0.75, "fx")
+
+    def _draw_hud(self, c):
+        lg = self.logic
+        w = 130
+        for p in (0, 1):
+            x0 = 14 if p == 0 else W * self.sx - 14 - w
+            y0 = 14
+            hp = max(0, self.disp_hp[p])
+            color = P_COLOR[p]
+            c.create_rectangle(x0, y0, x0 + w, y0 + 6, outline=mix(BG, color, 0.4),
+                               fill=mix(BG, color, 0.08), tags="fx")
+            if hp:
+                c.create_rectangle(x0, y0, x0 + w * hp / 100, y0 + 6, outline="",
+                                   fill=color, tags="fx")
+            label = f"{hp}" + ("  vos" if p == self.me else "")
+            c.create_text(x0 if p == 0 else x0 + w, y0 + 18, text=label,
+                          anchor="w" if p == 0 else "e", fill=mix(BG, color, 0.85),
+                          font=(UI, 9), tags="fx")
+        # Viento.
+        wind = self.disp_wind
+        cx = W * self.sx / 2
+        if wind:
+            length = 8 + abs(wind) * 6
+            d = 1 if wind > 0 else -1
+            x0, x1 = cx - d * length / 2, cx + d * length / 2
+            c.create_line(x0, 20, x1, 20, fill=GRID, width=2, tags="fx")
+            c.create_polygon(x1, 20, x1 - d * 7, 15, x1 - d * 7, 25, fill=GRID, outline="",
+                             tags="fx")
+            text = f"viento {abs(wind)}"
+        else:
+            text = "sin viento"
+        c.create_text(cx, 36, text=text, fill=DIM, font=(UI, 9), tags="fx")
+        # Puntería y arma propias.
+        if self.me in (0, 1) and not lg.over:
+            mine = lg.turn == self.me and self.anim is None and self.enabled
+            x, y = self.disp_tanks[self.me]
+            ammo = lg.ammo[self.me][self.weapon]
+            weapon = WEAPON_NAME[self.weapon] + ("" if ammo is None else f" ×{ammo}")
+            color = P_COLOR[self.me] if mine else DIM
+            tx, ty = self.pt(x, y + 16)
+            ty = min(ty, H * self.sy - 22)
+            tx = clamp(tx, 70, W * self.sx - 70)
+            c.create_text(tx, ty, text=f"{int(round(self.angle))}°   ·   {int(round(self.power))}%",
+                          fill=color, font=(UI, 10), tags="fx")
+            c.create_text(tx, ty + 15, text=weapon, fill=mix(BG, color, 0.8), font=(UI, 9),
+                          tags="fx")
+        opp = 1 - self.me if self.me in (0, 1) else 1
+        if opp in self.peeked and lg.turn == opp and self.anim is None and not lg.over:
+            a, pw, wp = self.peeked[opp]
+            x, y = self.disp_tanks[opp]
+            tx, ty = self.pt(x, y + 16)
+            tx = clamp(tx, 70, W * self.sx - 70)
+            c.create_text(tx, min(ty, H * self.sy - 22), text=f"{a}°   ·   {pw}%",
+                          fill=mix(BG, P_COLOR[opp], 0.7), font=(UI, 10), tags="fx")
+
+
+SPEC = GameSpec(
+    id="artilleria",
+    name="artillería",
+    blurb="por turnos: apuntá, calculá el viento y volá el terreno del rival",
+    logic=Logic,
+    view=View,
+    options=[
+        Option("rounds", "rondas para ganar", [("1", 1), ("2", 2), ("3", 3)], default=1),
+        Option("terrain", "terreno", [("montañoso", True), ("suave", False)]),
+        Option("wind", "viento", [("suave", 4), ("fuerte", 10), ("sin viento", 0)]),
+    ],
+)
