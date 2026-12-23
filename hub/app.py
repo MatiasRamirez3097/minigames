@@ -30,7 +30,8 @@ from games import BY_ID, GAMES
 from hub.realtime import Runner, action_key
 
 VERSION = "8.0"
-GAME_W, GAME_H = 540, 405
+GAME_W, GAME_H = 360, 300      # área mínima de juego; crece con la ventana
+GAME_RESERVE = 112             # alto de lo que va bajo el juego: estado, puntos y ayuda
 F_LIST = (F_OPT[0], 13)   # lista de juegos del selector, un poco más chica que las opciones del menú
 
 
@@ -50,7 +51,10 @@ class App:
         self.root = tk.Tk()
         self.root.title("minijuegos · lan")
         self.root.configure(bg=BG)
-        self.root.geometry("1000x700")
+        # Ventana grande de entrada (sin pasarse de la pantalla); el juego usa todo el lugar.
+        sw, sh = self.root.winfo_screenwidth(), self.root.winfo_screenheight()
+        w, h = max(960, min(1440, int(sw * 0.9))), max(640, min(960, int(sh * 0.86)))
+        self.root.geometry(f"{w}x{h}+{max(0, (sw - w) // 2)}+{max(0, (sh - h) // 2 - 20)}")
         self.root.minsize(960, 640)
         try:
             self._icon = tk.PhotoImage(file=resource(os.path.join("assets", "icon.png")))
@@ -229,6 +233,10 @@ class App:
             return
         if event.keysym in ("s", "S"):
             self.toggle_sound()
+            return
+        if event.keysym == "F11":
+            full = not self.root.attributes("-fullscreen")
+            self.root.attributes("-fullscreen", full)
             return
         if self.view is not None and self.view.keysym(event.keysym, True):
             return "break"            # que Tab no mueva el foco a otro campo
@@ -580,6 +588,8 @@ class App:
 
         self.main = tk.Frame(body, bg=BG)
         self.main.pack(side="left", fill="both", expand=True, padx=(0, 30))
+        self.resize_timer = None
+        self.main.bind("<Configure>", self._on_main_resize)
 
         self.log_line(f"conectado con {ip}", "dim")
         self.conn.send("hello", name=self.my_name(), version=VERSION)
@@ -762,7 +772,8 @@ class App:
         sound.play("start")
 
         self._clear_main()
-        self.view = spec.View(self.main, self.logic, self.me, self.try_move, GAME_W, GAME_H)
+        self.game_area = self._game_area()
+        self.view = spec.View(self.main, self.logic, self.me, self.try_move, *self.game_area)
         self.view.canvas.pack(pady=(4, 0))
         self.status_row(self.main, pady=(8, 0))
         self.info_label = tk.Label(self.main, text="", fg=TEXT, bg=BG, font=F_TEXT)
@@ -785,6 +796,46 @@ class App:
                       + who, "dim")
         self.refresh()
         self.root.focus_set()
+
+    # ---------------------------------------------------- tamaño del área de juego
+
+    def _game_area(self):
+        self.root.update_idletasks()
+        w = self.main.winfo_width()
+        h = self.main.winfo_height() - GAME_RESERVE
+        return max(GAME_W, w), max(GAME_H, h)
+
+    def _on_main_resize(self, _event):
+        if self.resize_timer is not None:
+            self.root.after_cancel(self.resize_timer)
+        self.resize_timer = self.root.after(250, self._fit_view)
+
+    def _fit_view(self):
+        """Si la ventana cambió de tamaño, rearma la vista del juego para el lugar nuevo."""
+        self.resize_timer = None
+        if self.mode != "game" or self.view is None or not self.main.winfo_exists():
+            return
+        area = self._game_area()
+        if max(abs(a - b) for a, b in zip(area, self.game_area)) < 16:
+            return
+        if self.view.animating:                  # no cortar un disparo a la mitad
+            self.resize_timer = self.root.after(300, self._fit_view)
+            return
+        old = self.view
+        new = self.spec.View(self.main, self.logic, self.me, self.try_move, *area)
+        # Lo que la vista guarda y no está en la lógica: marcas del buscaminas, puntería.
+        for attr in ("marks", "angle", "power", "weapon", "peeked"):
+            if hasattr(old, attr) and hasattr(new, attr):
+                setattr(new, attr, getattr(old, attr))
+        new.on_peek, new.on_log = old.on_peek, old.on_log
+        new.set_enabled(old.enabled)
+        old.canvas.destroy()
+        new.canvas.pack(pady=(4, 0), before=self.main.winfo_children()[0])
+        self.view, self.game_area = new, area
+        if self.runner is not None:
+            self.runner.view = new
+        new.redraw()
+        self.refresh()
 
     def refresh(self):
         self.refresh_header()

@@ -140,7 +140,9 @@ class Runner:
             self.app.log_line(f"error al dibujar: {exc}", "err")
         spent = time.perf_counter() - start
         self.frame_ms.append(dt * 1000)
-        self.view.canvas.after(max(1, int((TICK - spent) * 1000)), self._loop)
+        # En la ventana y no en el canvas: si la vista se rearma (cambio de tamaño),
+        # el canvas viejo se destruye y con él sus temporizadores.
+        self.view.canvas.winfo_toplevel().after(max(1, int((TICK - spent) * 1000)), self._loop)
 
     def _tick(self):
         lg = self.logic

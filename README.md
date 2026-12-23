@@ -28,7 +28,8 @@ Con Python 3.10+: `python main.py`.
 
 Controles: clic sobre el tablero (en tateti y 4 en línea también teclas `1`-`9`) ·
 `R` revancha · `M` volver a la lista de juegos (anfitrión) · `T` escribir en el chat ·
-`ESC` dos veces para salir. Quién empieza alterna en cada ronda.
+`ESC` dos veces para salir · `F11` pantalla completa. Quién empieza alterna en cada ronda.
+El área de juego se agranda con la ventana.
 En el buscaminas, clic derecho pone una marca personal (solo la ves vos).
 En rompemuros: `←` `→` mueven la paleta y `↑` lanza la bola (cada uno se ve abajo).
 En motos de luz las flechas giran la moto; en hockey de aire mueven el mazo.

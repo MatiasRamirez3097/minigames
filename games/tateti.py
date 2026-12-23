@@ -46,7 +46,7 @@ class View(GameView):
     DRAW_O = 0.48
 
     def __init__(self, parent, logic, me, on_move, width, height):
-        self.size = min(width, height, 400) - 40
+        self.size = min(width, height, 640) - 40
         self.margin = 20
         self.cell = self.size / 3
         self.lw = 3

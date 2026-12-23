@@ -282,9 +282,11 @@ class View(GameView):
         self.anim = None
         self.disp_ground = None
         self.last_frame = time.monotonic()
-        super().__init__(parent, logic, me, on_move, width, height)
+        # Misma escala en los dos ejes: si el área no es 4:3, el canvas se ajusta.
+        scale = min(width / W, height / H)
+        super().__init__(parent, logic, me, on_move, int(W * scale), int(H * scale))
         self.canvas.configure(cursor="")
-        self.sx, self.sy = width / W, height / H
+        self.sx = self.sy = scale
         self._show_logic()
         self.fx.animate(self._frame)     # bucle permanente: puntería, tanques y disparos
 
