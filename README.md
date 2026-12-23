@@ -14,6 +14,7 @@ internet ni servidor.
 | **motos de luz** (tiempo real) | cada moto avanza sola y deja una estela; con las flechas girás 90°. Quien choca contra una pared o una estela le da el punto al otro; si chocan los dos, nadie suma | 3, 5 o 7 puntos · cancha chica, media, grande · normal, rápida |
 | **hockey de aire** (tiempo real) | mové tu mazo con las flechas dentro de tu mitad y metela en el arco rival; pegarle con el mazo en movimiento la hace salir más fuerte | 5, 7 o 10 goles · disco normal o rápido · arco normal o ancho |
 | **artillería** (por turnos) | apuntá con las flechas y disparale al tanque rival sobre un terreno con montañas; el viento cambia en cada turno, las explosiones dejan cráteres y si el suelo desaparece el tanque cae. Armas: normal, racimo, excavadora y pesado | 1, 2 o 3 rondas · terreno montañoso o suave · viento suave, fuerte o sin viento |
+| **escuadrón** (cooperativo, tiempo real) | los dos juntos contra oleadas de tanques enemigos en un laberinto con ladrillos que se rompen y acero. Enemigos: explorador, blindado (aguanta 3 tiros), tirador (dispara de lejos) y un jefe cada 5 oleadas. Vidas compartidas, sin fuego amigo; algunos enemigos sueltan mejoras (escudo, doble disparo, velocidad, perforante, vida extra) | 5, 10 o sin fin · fácil, normal, difícil · 3, 5 u 8 vidas · mapa abierto o laberinto |
 
 ## Jugar
 
@@ -31,6 +32,8 @@ En el buscaminas, clic derecho pone una marca personal (solo la ves vos).
 En rompemuros: `←` `→` mueven la paleta y `↑` lanza la bola (cada uno se ve abajo).
 En motos de luz las flechas giran la moto; en hockey de aire mueven el mazo.
 En artillería: `←` `→` ángulo, `↑` `↓` potencia, `Espacio` dispara y `Tab` cambia de arma.
+En escuadrón: flechas para moverte y `Espacio` para disparar. La sala guarda la mejor
+oleada alcanzada en vez de victorias.
 
 Las dos PCs tienen que usar la **misma versión**: si no, la sala avisa y no deja jugar.
 
@@ -60,7 +63,7 @@ una semilla aleatoria: así el buscaminas genera el mismo tablero en las dos PCs
 `move`, `rematch`, `menu`, `chat`, `bye`. Cada lado valida las jugadas del otro con la
 misma lógica.
 
-Los juegos en tiempo real (rompemuros, motos de luz, hockey de aire) usan el motor de
+Los juegos en tiempo real (rompemuros, motos de luz, hockey de aire, escuadrón) usan el motor de
 `hub/realtime.py`: el anfitrión simula a 60 pasos por segundo y manda el estado
 (`state`) 30 veces por segundo; el invitado manda sus entradas (`in`: las flechas que
 aprieta y, si el juego tiene control continuo, la posición de su paleta o mazo, que

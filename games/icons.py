@@ -175,23 +175,38 @@ def artilleria(c, s):
 def escuadron(c, s):
     m = s * 0.1
     brick = "#ff9a5c"
-    for gx, gy in ((0.18, 0.4), (0.3, 0.4), (0.62, 0.4), (0.74, 0.4), (0.18, 0.52), (0.74, 0.52)):
-        x, y = s * gx, s * gy
-        c.create_rectangle(x, y, x + s * 0.1, y + s * 0.1, fill=mix(BG, brick, 0.2),
-                           outline=mix(BG, brick, 0.65))
     glow_lines(c, [(m, m, s - m, m), (s - m, m, s - m, s - m), (s - m, s - m, m, s - m),
                    (m, s - m, m, m)], GRID, 1.2, 0.45)
+    b = s * 0.06
+    for gx, gy in ((0.2, 0.46), (0.26, 0.46), (0.32, 0.46), (0.62, 0.46), (0.68, 0.46),
+                   (0.74, 0.46), (0.2, 0.52), (0.74, 0.52)):
+        x, y = s * gx, s * gy
+        c.create_rectangle(x, y, x + b - 1, y + b - 1, fill=mix(BG, brick, 0.2),
+                           outline=mix(BG, brick, 0.65))
 
     def tank(cx, cy, color, up):
-        h = s * 0.075
-        glow_lines(c, [(cx - h, cy - h, cx + h, cy - h), (cx + h, cy - h, cx + h, cy + h),
-                       (cx + h, cy + h, cx - h, cy + h), (cx - h, cy + h, cx - h, cy - h)],
-                   color, 1.4, 0.8)
+        h = s * 0.065
+        c.create_rectangle(cx - h - 3, cy - h - 3, cx + h + 3, cy + h + 3,
+                           fill=mix(BG, color, 0.1), outline="")
+        for side in (-1, 1):
+            x = cx + side * (h - 0.5)
+            c.create_line(x, cy - h, x, cy + h, fill=mix(BG, color, 0.7), width=2.5)
+        k = h - 2.5
+        c.create_rectangle(cx - k, cy - k, cx + k, cy + k, fill=mix(BG, color, 0.2),
+                           outline=color, width=1.5)
         d = -1 if up else 1
-        glow_lines(c, [(cx, cy, cx, cy + d * h * 1.9)], color, 1.8, 0.9)
+        c.create_line(cx, cy, cx, cy + d * (h + 4), fill=mix(BG, color, 0.3), width=5,
+                      capstyle="round")
+        c.create_line(cx, cy, cx, cy + d * (h + 4), fill=mix(color, "#ffffff", 0.35),
+                      width=2, capstyle="round")
+        c.create_oval(cx - 2.5, cy - 2.5, cx + 2.5, cy + 2.5, fill=color, outline="")
 
     tank(s * 0.38, s * 0.78, X, True)
     tank(s * 0.62, s * 0.78, O, True)
-    for gx in (0.26, 0.5, 0.74):
-        tank(s * gx, s * 0.22, "#c8ff6a" if gx != 0.5 else "#ffd84d", False)
-    glow_dot(c, s * 0.38, s * 0.52, s * 0.018, "#e8fbff")
+    tank(s * 0.28, s * 0.24, "#c8ff6a", False)
+    tank(s * 0.5, s * 0.24, "#ffd84d", False)
+    tank(s * 0.72, s * 0.24, "#b48cff", False)
+    c.create_line(s * 0.38, s * 0.6, s * 0.38, s * 0.66, fill=mix(BG, "#e8fbff", 0.4), width=2)
+    glow_dot(c, s * 0.38, s * 0.6, s * 0.016, "#e8fbff")
+    c.create_line(s * 0.5, s * 0.36, s * 0.5, s * 0.31, fill=mix(BG, "#ffb36b", 0.4), width=2)
+    glow_dot(c, s * 0.5, s * 0.37, s * 0.016, "#ffb36b")
