@@ -2,6 +2,7 @@
 
 import time
 
+from core.sound import sound
 from core.fx import ease_in, glow_circle, glow_lines, mix
 from core.theme import BG, GRID, P_COLOR
 from games.base import GameLogic, GameSpec, GameView, Option, is_int
@@ -146,11 +147,13 @@ class View(GameView):
         dur = 0.22 + 0.035 * r
         born = time.monotonic()
         self.redraw()
+        sound.play("drop")
 
         def fall(c, now):
             t = (now - born) / dur
             if t >= 1:
                 self.falling.discard((r, col))
+                sound.play("land")
                 self.fx.ripple(tx, ty, P_COLOR[player], self.cell * 0.3, self.cell * 0.7)
                 self._maybe_show_win()
                 self.redraw()

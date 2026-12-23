@@ -3,6 +3,7 @@
 import random
 import time
 
+from core.sound import sound
 from core.fx import glow_dot, glow_lines, mix
 from core.theme import BG, FAINT, GRID, P_COLOR
 from games.base import GameLogic, GameSpec, GameView, Option, is_int
@@ -174,6 +175,7 @@ class View(GameView):
             return True
 
         self.fx.animate(flash)
+        sound.play("box" if lg.last_boxes else "line")
         for br, bc in lg.last_boxes:
             x, y = self.pt(br, bc)
             cx, cy = x + self.sp / 2, y + self.sp / 2

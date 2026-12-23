@@ -3,6 +3,7 @@
 import math
 import time
 
+from core.sound import sound
 from core.fx import clamp01, ease_out, glow_arc, glow_line, glow_lines, mix
 from core.theme import GRID, P_COLOR
 from games.base import GameLogic, GameSpec, GameView, is_int
@@ -86,6 +87,7 @@ class View(GameView):
     def moved(self, move, player):
         now = time.monotonic()
         self.placed_at[move] = now
+        sound.play("place")
         cx, cy = self.center(move)
         self.fx.ripple(cx, cy, P_COLOR[player], self.cell * 0.18, self.cell * 0.58)
         lg = self.logic

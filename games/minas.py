@@ -12,6 +12,7 @@ PCs arman exactamente el mismo tablero sin tener que enviarlo.
 import random
 import time
 
+from core.sound import sound
 from core.fx import glow_dot, mix
 from core.theme import BG, GRID, P_COLOR, UI
 from games.base import GameLogic, GameSpec, GameView, Option, is_int
@@ -135,6 +136,7 @@ class View(GameView):
         if self.logic.revealed[cell[0]][cell[1]]:
             return
         self.marks ^= {cell}
+        sound.play("mark")
         self.redraw()
 
     def _flag(self, r, c):
@@ -231,6 +233,7 @@ class View(GameView):
         r, c = lg.last
         cx, cy = self.center(r, c)
         color = P_COLOR[player]
+        sound.play("mine_found" if lg.last_was_mine else "reveal")
         if lg.last_was_mine:
             self.fx.ripple(cx, cy, color, self.cell * 0.3, self.cell * 2.2, dur=0.8)
             self.fx.burst([(cx, cy)], color, count=26, speed=(20, 90), spread=0.05,

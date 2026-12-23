@@ -258,6 +258,7 @@ class Logic(GameLogic):
 import bisect
 import time
 
+from core.sound import sound
 from core.fx import glow_lines, mix
 from core.theme import BG, DIM, GRID, P_COLOR, TEXT, UI
 from games.base import GameView
@@ -342,6 +343,8 @@ class View(GameView):
         for k in range(1, len(WEAPONS) + 1):
             w = WEAPONS[(i + k) % len(WEAPONS)]
             if ammo[w] is None or ammo[w] > 0:
+                if w != self.weapon:
+                    sound.play("weapon")
                 self.weapon = w
                 break
         self._peek_out()
@@ -372,6 +375,7 @@ class View(GameView):
         self.disp_wind = shot["wind"]
         self._draw_terrain()
         self.animating = True
+        sound.play("art_fire")
 
     def finish_animation(self):
         if self.anim is None:
@@ -466,6 +470,9 @@ class View(GameView):
         # Caída de los tanques al suelo nuevo.
         k = (t - end) / FALL_TIME
         pre, post = shot["pre_tanks"], shot["post_tanks"]
+        if not a.get("fell") and any(post[p][1] - pre[p][1] > 4 for p in (0, 1)):
+            a["fell"] = True
+            sound.play("fall")
         self.disp_tanks = [(post[p][0], pre[p][1] + (post[p][1] - pre[p][1]) * min(1.0, k))
                            for p in (0, 1)]
         if k < 1:
@@ -490,6 +497,12 @@ class View(GameView):
 
     def _explode(self, bx, by, r, weapon, hurt):
         cx, cy = self.pt(bx, by)
+        if weapon == "pesado":
+            sound.play("boom_huge")
+        elif weapon == "racimo":
+            sound.play("boom_small")
+        else:
+            sound.play("boom_big")
         color = "#ffd27a" if weapon != "excavadora" else TERRAIN
         self.fx.burst([(cx, cy)], color, count=int(14 + r * 0.8), speed=(30, 40 + r * 3),
                       spread=0.03, life=(0.3, 0.9))
@@ -513,6 +526,8 @@ class View(GameView):
                 self._float_text(f"-{hurt[p]}", P_COLOR[p], *self.pt(tx, ty - 30), size=12)
 
     def _round_over(self, winner):
+        if not self.logic.over:
+            sound.play("goal" if winner in (0, 1) else "draw")
         if winner in (0, 1):
             mine = winner == self.me
             if self.on_log:

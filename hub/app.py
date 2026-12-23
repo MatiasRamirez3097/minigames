@@ -22,6 +22,7 @@ import tkinter as tk
 
 from core import net
 from core.fx import mix
+from core.sound import sound
 from core.theme import (BG, DIM, F_BIG, F_KEY, F_LOG, F_NAME, F_OPT, F_SCORE,
                         F_SMALL, F_SUB, F_TEXT, F_TITLE, FAINT, P_COLOR, TEXT,
                         UI, WARN, spaced)
@@ -80,15 +81,32 @@ class App:
         self.root.bind("<Key>", self._on_key)
         self.root.bind("<KeyRelease>", self._on_key_release)
         self.root.bind("<FocusOut>", self._on_focus_out)
+        sound.start()
+        # Indicador de sonido, siempre visible en la esquina; S lo prende y lo apaga.
+        self.sound_label = tk.Label(self.root, text="", fg=DIM, bg=BG, font=F_SMALL,
+                                    cursor="hand2")
+        self.sound_label.place(relx=1.0, rely=1.0, x=-12, y=-8, anchor="se")
+        self.sound_label.bind("<Button-1>", lambda e: self.toggle_sound())
+        self._sound_text()
         self.root.protocol("WM_DELETE_WINDOW", self.quit)
         self.root.after(50, self._poll)
         self.root.after(40, self._pulse)
         self.show_menu()
 
+    def _sound_text(self):
+        self.sound_label.configure(text="S  sonido " + ("sí" if sound.enabled else "no"),
+                                   fg=DIM if sound.enabled else FAINT)
+        self.sound_label.lift()
+
+    def toggle_sound(self):
+        sound.toggle()
+        self._sound_text()
+
     def run(self):
         self.root.mainloop()
 
     def quit(self):
+        sound.stop()
         self._teardown()
         self.root.destroy()
 
@@ -145,8 +163,14 @@ class App:
         for w in (row, key_lbl, txt):
             w.bind("<Enter>", on)
             w.bind("<Leave>", off)
-            w.bind("<Button-1>", lambda e: command())
-        self.keymap[key.lower()] = command
+
+        def run():
+            sound.play("ui_back" if key.lower() == "esc" else "ui_select")
+            command()
+
+        for w in (row, key_lbl, txt):
+            w.bind("<Button-1>", lambda e: run())
+        self.keymap[key.lower()] = run
         return row
 
     def entry(self, parent, var, width=20, justify="center", font=F_NAME):
@@ -194,6 +218,9 @@ class App:
             return
         if self.runner is not None and action_key(event.keysym):
             self.runner.key(event.keysym, True)
+            return
+        if event.keysym in ("s", "S"):
+            self.toggle_sound()
             return
         if self.view is not None and self.view.keysym(event.keysym, True):
             return "break"            # que Tab no mueva el foco a otro campo
@@ -517,6 +544,8 @@ class App:
         return self.names[p]
 
     def log_line(self, text, tag="sys"):
+        if tag == "err" and not getattr(self, "peer_gone", False):
+            sound.play("error")
         stamp = time.strftime("%H:%M")
         self.log.configure(state="normal")
         self.log.insert("end", f"{stamp}   ", "faint")
@@ -670,6 +699,7 @@ class App:
         self.round_scored = False
         self.me_rematch = self.opp_rematch = False
         self.mode = "game"
+        sound.play("start")
 
         self._clear_main()
         self.view = spec.View(self.main, self.logic, self.me, self.try_move, GAME_W, GAME_H)
@@ -797,12 +827,15 @@ class App:
             sc = self.scores[self.spec.id]
             if self.spec.coop:
                 self.best[self.spec.id] = max(self.best[self.spec.id], lg.progress())
+                sound.play("win" if lg.won else "lose")
                 self.log_line(lg.result_text(), "sys")
             elif lg.winner is None:
                 sc[2] += 1
+                sound.play("draw")
                 self.log_line("empate", "sys")
             else:
                 sc[lg.winner] += 1
+                sound.play("win" if lg.winner == self.me else "lose")
                 who = ("ganaste la partida" if lg.winner == self.me
                        else f"{self.pname(lg.winner)} gana la partida")
                 self.log_line(who, f"p{lg.winner}")
@@ -868,6 +901,7 @@ class App:
                                 f"(vos la {VERSION}): actualicen los dos al mismo .exe")
                 return
             self.ready = True
+            sound.play("connect")
             self.log_line(f"{self.pname(self.opp)} entró a la sala", f"p{self.opp}")
             self.show_selector()
         elif not self.ready:
@@ -914,6 +948,7 @@ class App:
             if self.mode == "game" and self.logic.over and not self.opp_rematch:
                 self.opp_rematch = True
                 if not self.me_rematch:
+                    sound.play("chat")
                     self.log_line(f"{self.pname(self.opp)} quiere revancha", f"p{self.opp}")
                 self._maybe_rematch()
         elif kind == "menu":
@@ -922,6 +957,7 @@ class App:
         elif kind == "chat":
             text = str(msg.get("text", ""))[:200].replace("\n", " ")
             if text:
+                sound.play("chat")
                 self.log_line(f"{self.pname(self.opp)}: {text}", f"p{self.opp}")
         elif kind == "bye":
             self._peer_lost(f"{self.pname(self.opp)} salió de la sala")
@@ -930,6 +966,7 @@ class App:
         if self.peer_gone:
             return
         self.peer_gone = True
+        sound.play("peer_left")
         if self.conn:
             self.conn.close()
             self.conn = None
