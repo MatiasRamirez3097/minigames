@@ -16,6 +16,7 @@ internet ni servidor.
 | **artillería** (por turnos) | apuntá con las flechas y disparale al tanque rival sobre un terreno con montañas; el viento cambia en cada turno, las explosiones dejan cráteres y si el suelo desaparece el tanque cae. Armas: normal, racimo, excavadora y pesado | 1, 2 o 3 rondas · terreno montañoso o suave · viento suave, fuerte o sin viento |
 | **escuadrón** (cooperativo, tiempo real) | los dos juntos contra oleadas de tanques enemigos en un laberinto con ladrillos que se rompen y acero. Enemigos: explorador, blindado (aguanta 3 tiros), tirador (dispara de lejos) y un jefe cada 5 oleadas. Vidas compartidas, sin fuego amigo; algunos enemigos sueltan mejoras (escudo, doble disparo, velocidad, perforante, vida extra) | 5, 10 o sin fin · fácil, normal, difícil · 3, 5 u 8 vidas · mapa abierto o laberinto |
 | **nebulosa** (cooperativo, tiempo real) | naves con scroll vertical contra oleadas en formación (zumbadores, kamikazes, minadores, fragatas, torretas sobre asteroides); cada sector termina con un jefe (crucero, núcleo o colmena) con partes que se rompen y fases. Mejoras: arma de 4 niveles, láser, misiles que buscan, escudo, pulso y vida extra | 3, 5 o sin fin sectores · fácil, normal, difícil · 3, 5 u 8 vidas |
+| **batallón** (por turnos, tiempo real) | 4 tanques por equipo en mapas grandes (unas 3 pantallas de ancho, con cámara y minimapa) con cuevas, islas, salientes y puentes que se rompen. En tu turno manejás un tanque por las pendientes con combustible limitado, apuntás y disparás; después tenés unos segundos para retirarte. Las explosiones empujan, las caídas lastiman y el agua destruye; en los turnos finales el agua sube. Armas: cañón, racimo, mortero pesado, perforador (cava un túnel), mina y bombardeo. Gana el último equipo con tanques | mapa al azar, montañas, islas, cavernas, cañón o puentes · turno de 30, 45 o 60 s · vida 100 o 150 · viento suave, fuerte o sin viento |
 
 ## Jugar
 
@@ -24,7 +25,7 @@ Con Python 3.10+: `python main.py`.
 
 1. Una PC elige **crear sala** y muestra su IP.
 2. La otra elige **buscar en la red** (la sala aparece sola) o **conectar por IP**.
-3. En la sala, el anfitrión elige juego y opciones; se puede cambiar de juego sin reconectar.
+3. En la sala, el anfitrión elige juego (teclas `1`-`0` y `Q`) y opciones; se puede cambiar de juego sin reconectar.
 
 Controles: clic sobre el tablero (en tateti y 4 en línea también teclas `1`-`9`) ·
 `R` revancha · `M` volver a la lista de juegos (anfitrión) · `T` escribir en el chat ·
@@ -37,6 +38,9 @@ En artillería: `←` `→` ángulo, `↑` `↓` potencia, `Espacio` dispara y `
 En escuadrón: flechas para moverte y `Espacio` para disparar.
 En nebulosa: flechas para moverte, `Espacio` mantenido dispara y `Shift` lanza el pulso
 (borra las balas enemigas).
+En batallón: `←` `→` manejan, `↑` `↓` cambian el ángulo, `Espacio` mantenido carga la
+potencia y al soltarlo dispara, `Shift` cambia de arma (en el bombardeo las flechas
+mueven la mira).
 En los cooperativos (escuadrón, nebulosa) la sala guarda la mejor oleada (o sector)
 alcanzado en vez de victorias.
 
@@ -76,7 +80,7 @@ una semilla aleatoria: así el buscaminas genera el mismo tablero en las dos PCs
 `move`, `rematch`, `menu`, `chat`, `bye`. Cada lado valida las jugadas del otro con la
 misma lógica.
 
-Los juegos en tiempo real (rompemuros, motos de luz, hockey de aire, escuadrón, nebulosa) usan el motor de
+Los juegos en tiempo real (rompemuros, motos de luz, hockey de aire, escuadrón, nebulosa, batallón) usan el motor de
 `hub/realtime.py`: el anfitrión simula a 60 pasos por segundo y manda el estado
 (`state`) 30 veces por segundo; el invitado manda sus entradas (`in`: las flechas que
 aprieta y, si el juego tiene control continuo, la posición de su paleta o mazo, que
@@ -86,6 +90,10 @@ En artillería la jugada es solo ángulo, potencia y arma: las dos PCs simulan e
 disparo y llegan al mismo terreno. Tras cada jugada el anfitrión manda una huella del
 estado (`sync`); si no coincide con la del invitado, la sala lo avisa. Mientras apuntás,
 el rival ve tu cañón moverse (`peek`, que no cuenta como jugada).
+
+En batallón el mapa no viaja por la red: las dos PCs lo generan con la misma semilla.
+Cada cráter viaja como evento dentro del estado y cada estado lleva una huella del
+terreno; si no coincide, la sala lo avisa.
 
 ## Código
 

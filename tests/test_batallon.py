@@ -245,6 +245,18 @@ class WeaponTest(unittest.TestCase):
         self.assertAlmostEqual(sum(b.x for b in bombs) / 3, lg.cursor, delta=1)
 
 
+class SpaceInAirTest(unittest.TestCase):
+    def test_press_while_airborne_still_charges_on_landing(self):
+        lg = logic()
+        flat(lg, 700)
+        tk = lg.tanks[lg.active]
+        tk.y -= 30
+        tk.air = True                                    # cae al apretar
+        lg.apply_local(lg.turn_team, [0, 0, 0, 0, 1])
+        run(lg, 1.0, None)
+        self.assertTrue(lg.charging or lg.phase != "aim")
+
+
 class TurnTest(unittest.TestCase):
     def test_teams_alternate_and_tanks_rotate(self):
         lg = logic()

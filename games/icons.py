@@ -243,3 +243,46 @@ def nebulosa(c, s):
         poly([(0, -10), (8, 7), (0, 3), (-8, 7)], cx, cy, color, 0.22)
         c.create_line(cx, cy - 16, cx, cy - 24, fill=mix(color, "#ffffff", 0.5), width=2,
                       capstyle="round")
+
+
+def batallon(c, s):
+    """Dos islas sobre el agua, con tanques de los dos equipos y una saliente."""
+    import math as _m
+    terrain, water = "#7fd4ff", "#2f7dff"
+    m = s * 0.06
+    wy = s * 0.8
+    c.create_rectangle(m, wy, s - m, s - m, fill=mix(BG, water, 0.2), outline="")
+    glow_lines(c, [(m, wy, s - m, wy)], water, 1.2, 0.6)
+    islands = []
+    for cx, hw, peak in ((0.28, 0.24, 0.5), (0.74, 0.2, 0.42)):
+        pts = []
+        for k in range(0, 25):
+            d = k / 12 - 1
+            x = s * (cx + d * hw)
+            y = s * (peak + (0.84 - peak) * abs(d) ** 3.2) - s * 0.012 * _m.sin(k * 1.7)
+            pts.append((x, y))
+        islands.append(pts)
+        flat = [v for xy in pts for v in xy]
+        c.create_polygon(*flat, fill=mix(BG, terrain, 0.12), outline="")
+        glow_lines(c, [(*a, *b) for a, b in zip(pts, pts[1:])], terrain, 1.4, 0.7)
+    # Saliente con cueva en la isla de la izquierda.
+    cave = s * 0.035
+    c.create_oval(s * 0.22 - cave * 1.6, s * 0.64 - cave, s * 0.22 + cave * 1.6, s * 0.64 + cave,
+                  fill=BG, outline=mix(BG, terrain, 0.7))
+
+    def tank(pts, frac, color, ang):
+        x, y = pts[int(frac * (len(pts) - 1))]
+        body = [(x - 7, y), (x + 7, y), (x + 5, y - 4), (x - 5, y - 4), (x - 7, y)]
+        a = _m.radians(ang)
+        lines = [(*p, *q) for p, q in zip(body, body[1:])]
+        lines.append((x, y - 5, x + _m.cos(a) * 10, y - 5 - _m.sin(a) * 10))
+        glow_lines(c, lines, color, 1.2, 0.8)
+
+    tank(islands[0], 0.38, X, 45)
+    tank(islands[0], 0.62, X, 30)
+    tank(islands[1], 0.42, O, 140)
+    tank(islands[1], 0.6, O, 120)
+    arc = [(s * 0.5 + i * 4.5, s * 0.3 - i * 1.2 + i * i * 0.35) for i in range(-8, 9)]
+    for (x0, y0), (x1, y1) in zip(arc, arc[1:]):
+        c.create_line(x0, y0, x1, y1, fill=mix(BG, X, 0.5), dash=(2, 3))
+    glow_dot(c, *arc[-1], s * 0.02, "#ffd27a")

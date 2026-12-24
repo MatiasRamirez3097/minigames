@@ -18,9 +18,14 @@ apretadas como "control continuo"; solo cuentan las del equipo en turno.
 
 import math
 import random
+import time
+import tkinter as tk
 import zlib
 
-from games.base import GameLogic
+from core.sound import sound
+from core.fx import mix
+from core.theme import BG, DIM, GRID, P_COLOR, TEXT, UI, WARN
+from games.base import GameLogic, GameSpec, GameView, Option
 
 W, H = 2800, 1000                   # mundo, en unidades
 CELL = 4
@@ -383,6 +388,7 @@ class Logic(GameLogic):
         self.weapon = ["cañón", "cañón"]
         self.held = [[0] * 5, [0] * 5]
         self.prev_space = [0, 0]
+        self.space_pending = False
         self.water = float(WATER)
         self.tick = 0
         self.turns = 0
@@ -505,6 +511,7 @@ class Logic(GameLogic):
         self.drive_acc = 0.0
         self.fired = False
         self.prev_space = [self.held[0][4], self.held[1][4]]
+        self.space_pending = False
         level = WIND_ACC[max(0, min(2, self.wind_level))]
         self.wind = round(self.rng.uniform(-1, 1) * level, 2) if level else 0.0
         tk = self.tanks[self.active]
@@ -551,7 +558,11 @@ class Logic(GameLogic):
         team = self.turn_team
         hold = self.held[team]
         tk = self.tanks[self.active]
-        space_down = hold[4] and not self.prev_space[team]
+        if hold[4] and not self.prev_space[team]:
+            self.space_pending = True       # se guarda aunque el tanque esté en el aire
+        elif not hold[4]:
+            self.space_pending = False
+        space_down = self.space_pending
         space_up = not hold[4] and self.prev_space[team]
         self.prev_space = [self.held[0][4], self.held[1][4]]
         if self.phase == "aim":
@@ -976,3 +987,648 @@ class Logic(GameLogic):
         if kind == "desync":
             return None, "las dos PCs quedaron con terrenos distintos", None
         return None
+
+
+# --- vista
+
+TERRAIN = "#7fd4ff"
+WATER_COLOR = "#2f7dff"
+WEAPON_NAME = {"cañón": "cañón", "racimo": "racimo", "pesado": "mortero pesado",
+               "perforador": "perforador", "mina": "mina", "bombardeo": "bombardeo"}
+SHOT_COLOR = {"cañón": "#fff3d6", "racimo": "#ffd27a", "pesado": "#ff9a5c",
+              "perforador": "#c8ff6a", "bomba": "#ffd27a", "bomblet": "#ffe08a"}
+CODE_RGB = (BG, mix(BG, TERRAIN, 0.13), mix(BG, TERRAIN, 0.32), TERRAIN)
+
+
+def _rgb(color):
+    return tuple(int(color[i:i + 2], 16) for i in (1, 3, 5))
+
+
+class View(GameView):
+    animated = False
+    ambient = 0
+
+    def __init__(self, parent, logic, me, on_move, width, height):
+        self.s = height / H
+        if W * self.s < width:
+            self.s = width / W
+        self.vw, self.vh = int(width), int(H * self.s)
+        super().__init__(parent, logic, me, on_move, self.vw, self.vh)
+        self.canvas.configure(cursor="")
+        self.cam = None
+        self.fx_list = []           # efectos en coordenadas del mundo
+        self.trails = {}            # disparo -> últimas posiciones
+        self.items = {}             # clave -> ítems del canvas
+        self.last_turn = None
+        self.minimap_dirty = 0.0
+        self.started = time.monotonic()
+        self.co_cache, self.st_cache = {}, {}
+        self.frame = 0
+        self._build_terrain()
+        self._build_static()
+
+    # --- terreno
+
+    def _codes_region(self, cx0, cy0, cx1, cy1):
+        """0 vacío, 1 interior, 2 cerca del borde, 3 borde (celdas de la caja, inclusive)."""
+        g, codes = self.logic.terrain.g, self.codes
+        ex0, ey0, ex1, ey1 = max(0, cx0 - 3), max(0, cy0 - 3), min(GW - 1, cx1 + 3), min(GH - 1, cy1 + 3)
+        for cy in range(ey0, ey1 + 1):
+            row = cy * GW
+            up = row - GW if cy > 0 else None
+            down = row + GW if cy < GH - 1 else None
+            for cx in range(ex0, ex1 + 1):
+                i = row + cx
+                if not g[i]:
+                    codes[i] = 0
+                elif ((up is None or not g[up + cx]) or (down is not None and not g[down + cx])
+                      or cx == 0 or not g[i - 1] or cx == GW - 1 or not g[i + 1]):
+                    codes[i] = 3
+                else:
+                    codes[i] = 1
+        for cy in range(max(0, ey0 + 1), min(GH, ey1)):
+            row = cy * GW
+            for cx in range(max(1, ex0 + 1), min(GW - 1, ex1)):
+                i = row + cx
+                if codes[i] == 1 and (codes[i - 1] == 3 or codes[i + 1] == 3 or
+                                      codes[i - GW] == 3 or codes[i + GW] == 3 or
+                                      (cx > 1 and codes[i - 2] == 3) or
+                                      (cx < GW - 2 and codes[i + 2] == 3) or
+                                      (cy > 1 and codes[i - 2 * GW] == 3) or
+                                      (cy < GH - 2 and codes[i + 2 * GW] == 3)):
+                    codes[i] = 2
+
+    def _ppm(self, x0, y0, w, h):
+        codes, colmap, rowmap = self.codes, self.colmap, self.rowmap
+        sub = colmap[x0:x0 + w]
+        out = bytearray(w * h * 3)
+        last_r, line = None, None
+        for j in range(h):
+            r = rowmap[y0 + j]
+            if r != last_r:
+                rowcodes = codes[r * GW:(r + 1) * GW]
+                row = bytes(map(rowcodes.__getitem__, sub))
+                buf = bytearray(w * 3)
+                for ch in range(3):
+                    buf[ch::3] = row.translate(self.tr[ch])
+                last_r, line = r, bytes(buf)
+            out[j * w * 3:(j + 1) * w * 3] = line
+        return b"P6 %d %d 255\n" % (w, h) + bytes(out)
+
+    def _build_terrain(self):
+        self.iw, self.ih = int(W * self.s), int(H * self.s)
+        k = CELL * self.s
+        self.colmap = [min(GW - 1, int(x / k)) for x in range(self.iw)]
+        self.rowmap = [min(GH - 1, int(y / k)) for y in range(self.ih)]
+        rgb = [_rgb(col) for col in CODE_RGB]
+        self.tr = [bytes.maketrans(bytes(range(4)), bytes(c[ch] for c in rgb)) for ch in range(3)]
+        self.codes = bytearray(GW * GH)
+        self._codes_region(0, 0, GW - 1, GH - 1)
+        self.terrain_img = tk.PhotoImage(data=self._ppm(0, 0, self.iw, self.ih), format="ppm")
+        self.terrain_item = self.canvas.create_image(0, 0, image=self.terrain_img, anchor="nw",
+                                                     tags="terrain")
+        self.shown_digest = self.logic.terrain.digest()
+
+    def _repaint(self, x, y, r):
+        """Vuelve a pintar la zona de un cráter."""
+        cx0, cy0 = max(0, int((x - r) // CELL) - 1), max(0, int((y - r) // CELL) - 1)
+        cx1, cy1 = min(GW - 1, int((x + r) // CELL) + 1), min(GH - 1, int((y + r) // CELL) + 1)
+        self._codes_region(cx0, cy0, cx1, cy1)
+        k = CELL * self.s
+        px0, py0 = max(0, int((cx0 - 3) * k)), max(0, int((cy0 - 3) * k))
+        px1, py1 = min(self.iw, int((cx1 + 4) * k) + 1), min(self.ih, int((cy1 + 4) * k) + 1)
+        if px1 > px0 and py1 > py0:
+            self.terrain_img.put(self._ppm(px0, py0, px1 - px0, py1 - py0), to=(px0, py0))
+        self.minimap_dirty = time.monotonic()
+
+    # --- elementos fijos
+
+    def _build_static(self):
+        c, s = self.canvas, self.s
+        wy = WATER * s
+        self.water_rect = c.create_rectangle(0, wy, self.vw, self.vh + 2, outline="",
+                                             fill=mix(BG, WATER_COLOR, 0.22))
+        self.water_line = c.create_line(0, wy, self.vw, wy, fill=mix(BG, WATER_COLOR, 0.8),
+                                        width=2, smooth=True)
+        self.water_glow = c.create_line(0, wy, self.vw, wy, fill=mix(BG, WATER_COLOR, 0.35),
+                                        width=7, smooth=True)
+        c.tag_lower(self.water_glow)
+        c.tag_lower("terrain")
+        # Minimapa arriba al centro.
+        self.mm_w = min(260, int(self.vw * 0.3))
+        self.mm_h = int(self.mm_w * H / W)
+        self.mm_x, self.mm_y = (self.vw - self.mm_w) // 2, 8
+        self.mm_img = None
+        self.mm_item = c.create_image(self.mm_x, self.mm_y, anchor="nw", tags="hud")
+        c.create_rectangle(self.mm_x - 1, self.mm_y - 1, self.mm_x + self.mm_w + 1,
+                           self.mm_y + self.mm_h + 1, outline=mix(BG, GRID, 0.35), tags="hud")
+        self.mm_view = c.create_rectangle(0, 0, 0, 0, outline=mix(BG, TEXT, 0.6), tags="hud")
+        self.mm_water = c.create_line(0, 0, 0, 0, fill=mix(BG, WATER_COLOR, 0.7), tags="hud")
+        self.mm_dots = [c.create_rectangle(0, 0, 0, 0, outline="", fill=P_COLOR[tk.team],
+                                           tags="hud") for tk in self.logic.tanks]
+        self._minimap()
+        f = max(9, int(10 * min(1.4, s / 0.62)))
+        self.timer_text = c.create_text(self.vw / 2, self.mm_y + self.mm_h + 22, text="",
+                                        fill=TEXT, font=(UI, f + 6), tags="hud")
+        self.wind_text = c.create_text(self.vw / 2, self.mm_y + self.mm_h + 46, text="",
+                                       fill=DIM, font=(UI, f), tags="hud")
+        self.wind_arrow = c.create_line(0, 0, 0, 0, fill=GRID, width=2, arrow="last",
+                                        tags="hud")
+        self.team_text = [c.create_text(14 if k == 0 else self.vw - 14, 22, text="",
+                                        anchor="w" if k == 0 else "e", fill=P_COLOR[k],
+                                        font=(UI, f), tags="hud") for k in (0, 1)]
+        self.team_bars = [[(c.create_rectangle(0, 0, 0, 0, outline=mix(BG, P_COLOR[k], 0.4),
+                                               fill=mix(BG, P_COLOR[k], 0.08), tags="hud"),
+                            c.create_rectangle(0, 0, 0, 0, outline="", fill=P_COLOR[k],
+                                               tags="hud"))
+                           for _ in range(TEAM)] for k in (0, 1)]
+        self.weapon_text = c.create_text(self.vw / 2, self.vh - 34, text="", fill=TEXT,
+                                         font=(UI, f + 1), tags="hud")
+        self.help_text = c.create_text(self.vw / 2, self.vh - 14, text="", fill=DIM,
+                                       font=(UI, max(8, f - 1)), tags="hud")
+        self.fuel_bg = c.create_rectangle(0, 0, 0, 0, outline=mix(BG, TEXT, 0.3), tags="hud")
+        self.fuel_bar = c.create_rectangle(0, 0, 0, 0, outline="", fill=mix(BG, TEXT, 0.6),
+                                           tags="hud")
+        self.font = (UI, f)
+        self.hud_cache = {}
+
+    def _minimap(self):
+        t = self.logic.terrain.g
+        w, h = self.mm_w, self.mm_h
+        cols = [min(GW - 1, int(x * GW / w)) for x in range(w)]
+        on, off = bytes(_rgb(mix(BG, TERRAIN, 0.45))), bytes(_rgb(mix(BG, GRID, 0.04)))
+        out = bytearray()
+        for y in range(h):
+            r = min(GH - 1, int(y * GH / h)) * GW
+            for cx in cols:
+                out += on if t[r + cx] else off
+        self.mm_img = tk.PhotoImage(data=b"P6 %d %d 255\n" % (w, h) + bytes(out), format="ppm")
+        self.canvas.itemconfigure(self.mm_item, image=self.mm_img)
+        self.minimap_dirty = 0.0
+
+    def _co(self, item, *coords):
+        """coords() solo si cambió: tocar un ítem obliga a repintar su zona."""
+        q = tuple(round(v * 2) for v in coords)
+        if self.co_cache.get(item) != q:
+            self.co_cache[item] = q
+            self.canvas.coords(item, *coords)
+
+    def _st(self, item, state):
+        if self.st_cache.get(item) != state:
+            self.st_cache[item] = state
+            self.canvas.itemconfigure(item, state=state)
+
+    def _hud(self, key, item, **kw):
+        if self.hud_cache.get(key) != kw:
+            self.hud_cache[key] = kw
+            self.canvas.itemconfigure(item, **kw)
+
+    # --- coordenadas
+
+    def sx(self, x):
+        return (x - self.cam) * self.s
+
+    def sy(self, y):
+        return y * self.s
+
+    def _focus(self, pos):
+        lg = self.logic
+        shots = [v for k, v in pos.items() if k[0] == "s"]
+        if shots:
+            return sum(v[0] for v in shots) / len(shots)
+        if lg.phase == "aim" and lg.weapon[lg.turn_team] == "bombardeo":
+            return pos.get("c", (lg.cursor,))[0]
+        tk = pos.get(f"t{lg.active}")
+        return tk[0] if tk else W / 2
+
+    # --- cuadro a cuadro
+
+    def draw(self, pos, local):
+        lg, c, s = self.logic, self.canvas, self.s
+        now = time.monotonic()
+        # Terreno: si en el invitado cambió sin evento visto (no debería), repintar todo.
+        span = self.vw / s
+        target = min(max(0.0, self._focus(pos) - span / 2), max(0.0, W - span))
+        if self.cam is None:
+            self.cam = target
+        elif abs(target - self.cam) * s < 0.6:
+            self.cam = target                   # llegó: quieta, así no se repinta todo
+        else:
+            self.cam += (target - self.cam) * 0.09
+        # Cámara redondeada a píxeles: la imagen del terreno se mueve solo si cambia,
+        # porque moverla obliga a repintar todo el canvas.
+        self.cam = round(self.cam * s) / s
+        px = -round(self.cam * s)
+        if px != getattr(self, "terrain_px", None):
+            self.terrain_px = px
+            c.coords(self.terrain_item, px, 0)
+        wy = lg.water * s
+        self._co(self.water_rect, 0, wy, self.vw, self.vh + 2)
+        self.frame += 1
+        if self.frame % 4 == 0 or px != getattr(self, "wave_px", None):
+            self.wave_px = px
+            wave = []
+            for k in range(0, 33):
+                x = self.vw * k / 32
+                wave += [x, wy + 2.2 * math.sin(now * 2.2 + (x / s + self.cam) * 0.03)]
+            c.coords(self.water_line, *wave)
+            c.coords(self.water_glow, *wave)
+        self._draw_tanks(pos, now)
+        self._draw_shots(pos)
+        self._draw_mines(pos, now)
+        self._draw_aim(pos, now)
+        self._draw_fx(now)
+        self._draw_hud(pos, now)
+        if self.minimap_dirty and now - self.minimap_dirty > 0.25:
+            self._minimap()
+        if self.fx_list or self.frame % 30 == 0:
+            c.tag_raise("hud")
+
+    def _tank_items(self, key, team):
+        items = self.items.get(key)
+        if items is None:
+            c = self.canvas
+            col = P_COLOR[team]
+            items = self.items[key] = {
+                "glow": c.create_polygon(0, 0, 0, 0, outline=mix(BG, col, 0.3), fill="",
+                                         width=5),
+                "body": c.create_polygon(0, 0, 0, 0, outline=col, fill=mix(BG, col, 0.16),
+                                         width=1.6),
+                "dome": c.create_line(0, 0, 0, 0, fill=col, width=1.6),
+                "barrel": c.create_line(0, 0, 0, 0, fill=mix(col, "#ffffff", 0.3), width=2.4,
+                                        capstyle="round"),
+                "hp": c.create_text(0, 0, text="", fill=mix(BG, col, 0.85), font=self.font),
+                "mark": c.create_polygon(0, 0, 0, 0, fill=col, outline=""),
+            }
+        return items
+
+    def _draw_tanks(self, pos, now):
+        c, s, lg = self.canvas, self.s, self.logic
+        for i in range(len(lg.tanks)):
+            v = pos.get(f"t{i}")
+            if v is None:
+                continue
+            x, y, team, alive, hp, face, angle = v[:7]
+            it = self._tank_items(f"t{i}", team)
+            X, Y = self.sx(x), self.sy(y)
+            k = s * 1.45
+            col = P_COLOR[team] if alive else mix(BG, P_COLOR[team], 0.3)
+            body = [X - 9 * k, Y, X + 9 * k, Y, X + 7 * k, Y - 5 * k, X - 7 * k, Y - 5 * k]
+            self._co(it["glow"], *body)
+            self._co(it["body"], *body)
+            self._co(it["dome"], X - 5 * k, Y - 5 * k, X - 3 * k, Y - 9 * k, X + 3 * k,
+                     Y - 9 * k, X + 5 * k, Y - 5 * k)
+            a = math.radians(angle)
+            bx, by = X, Y - 8 * k
+            self._co(it["barrel"], bx, by, bx + math.cos(a) * face * 12 * k,
+                     by - math.sin(a) * 12 * k)
+            state = "normal" if alive else "hidden"
+            for name in ("barrel", "hp", "glow"):
+                self._st(it[name], state)
+            if not alive:
+                self._hud(("dead", i), it["body"], outline=col)
+                self._st(it["mark"], "hidden")
+                continue
+            self._co(it["hp"], X, Y - 22 * k)
+            self._hud(("hp", i), it["hp"], text=str(max(0, int(hp))))
+            active = i == lg.active and lg.phase in ("aim", "retreat") and not lg.over
+            if active:
+                bob = 3 * math.sin(now * 5)
+                top = Y - 32 * k + bob
+                self._co(it["mark"], X - 5 * k, top, X + 5 * k, top, X, top + 6 * k)
+                self._st(it["mark"], "normal")
+            else:
+                self._st(it["mark"], "hidden")
+
+    def _draw_shots(self, pos):
+        c, s = self.canvas, self.s
+        seen = set()
+        for key, v in pos.items():
+            if key[0] != "s":
+                continue
+            seen.add(key)
+            x, y, kind = v[0], v[1], SHOT_KINDS[int(v[2])]
+            trail = self.trails.setdefault(key, [])
+            trail.append((x, y))
+            del trail[:-14]
+            it = self.items.get(key)
+            if it is None:
+                col = SHOT_COLOR[kind]
+                r = (4.5 if kind in ("pesado",) else 2.5 if kind == "bomblet" else 3.4) * s * 1.2
+                it = self.items[key] = {
+                    "trail": c.create_line(0, 0, 0, 0, fill=mix(BG, col, 0.4), width=2,
+                                           smooth=True),
+                    "dot": c.create_oval(0, 0, 0, 0, fill=col, outline=""),
+                    "r": r,
+                }
+            r = it["r"]
+            X, Y = self.sx(x), self.sy(y)
+            if Y < 0:                           # fuera de pantalla por arriba: flechita
+                Y = 6
+            c.coords(it["dot"], X - r, Y - r, X + r, Y + r)
+            if len(trail) > 1:
+                c.coords(it["trail"], *[v for px, py in trail for v in (self.sx(px), self.sy(py))])
+        for key in [k for k in self.items if k[0] == "s" and k not in seen]:
+            for name in ("trail", "dot"):
+                c.delete(self.items[key][name])
+            del self.items[key]
+            self.trails.pop(key, None)
+
+    def _draw_mines(self, pos, now):
+        c, s = self.canvas, self.s
+        seen = set()
+        for key, v in pos.items():
+            if key[0] != "m":
+                continue
+            seen.add(key)
+            x, y, state = v[0], v[1], int(v[2])
+            it = self.items.get(key)
+            if it is None:
+                it = self.items[key] = {
+                    "body": c.create_oval(0, 0, 0, 0, outline="#ffb36b", width=1.5,
+                                          fill=mix(BG, "#ffb36b", 0.2)),
+                    "led": c.create_oval(0, 0, 0, 0, outline="", fill="#ff5a5a"),
+                }
+            X, Y = self.sx(x), self.sy(y)
+            r = 4 * s * 1.2
+            c.coords(it["body"], X - r, Y - r, X + r, Y + r * 0.4)
+            rate = 12 if state == 2 else 2.5
+            on = state > 0 and math.sin(now * rate * math.tau / 2) > 0
+            c.coords(it["led"], X - 1.6, Y - r - 2, X + 1.6, Y - r + 1)
+            c.itemconfigure(it["led"], state="normal" if on else "hidden")
+        for key in [k for k in self.items if k[0] == "m" and k not in seen]:
+            c.delete(self.items[key]["body"])
+            c.delete(self.items[key]["led"])
+            del self.items[key]
+
+    def _draw_aim(self, pos, now):
+        c, s, lg = self.canvas, self.s, self.logic
+        key = None
+        v = pos.get(f"t{lg.active}")
+        if not lg.over and lg.phase == "aim" and v is not None:
+            key = (round(v[0]), round(v[1]), v[5], round(v[6]), round(lg.power, 2),
+                   lg.charging, lg.weapon[lg.turn_team], round(pos.get("c", (0,))[0]),
+                   round(self.cam))
+        if key == getattr(self, "aim_key", None):
+            return
+        self.aim_key = key
+        c.delete("aim")
+        if lg.over or lg.phase != "aim":
+            return
+        team = lg.turn_team
+        v = pos.get(f"t{lg.active}")
+        if v is None or not v[3]:
+            return
+        x, y, _, _, _, face, angle = v[:7]
+        col = P_COLOR[team]
+        weapon = lg.weapon[team]
+        if weapon == "bombardeo":
+            cx = self.sx(pos.get("c", (lg.cursor,))[0])
+            c.create_line(cx, 0, cx, self.vh, fill=mix(BG, col, 0.35), dash=(4, 6), tags="aim")
+            for dx in (-34, 0, 34):
+                X = cx + dx * s
+                c.create_line(X - 6, 64, X + 6, 64, fill=col, width=2, tags="aim")
+                c.create_line(X, 58, X, 70, fill=col, width=2, tags="aim")
+            return
+        if weapon == "mina":
+            return
+        a = math.radians(angle)
+        X, Y = self.sx(x), self.sy(y - 9)
+        for k in range(3, 9):
+            px = X + math.cos(a) * face * k * 8 * s * 1.2
+            py = Y - math.sin(a) * k * 8 * s * 1.2
+            r = 1.6
+            c.create_oval(px - r, py - r, px + r, py + r, fill=mix(BG, col, 0.9 - k * 0.07),
+                          outline="", tags="aim")
+        if lg.charging:
+            w = 46 * s * 1.2
+            bx, by = self.sx(x) - w / 2, self.sy(y) + 10 * s
+            c.create_rectangle(bx, by, bx + w, by + 5, outline=mix(BG, col, 0.5), tags="aim")
+            c.create_rectangle(bx, by, bx + w * lg.power, by + 5, outline="",
+                               fill=mix(col, "#ffd27a", lg.power), tags="aim")
+
+    def _draw_hud(self, pos, now):
+        c, lg = self.canvas, self.logic
+        # Minimapa: vista actual, agua y tanques.
+        kx, ky = self.mm_w / W, self.mm_h / H
+        span = self.vw / self.s
+        self._co(self.mm_view, self.mm_x + self.cam * kx, self.mm_y,
+                 self.mm_x + (self.cam + span) * kx, self.mm_y + self.mm_h)
+        wy = self.mm_y + lg.water * ky
+        self._co(self.mm_water, self.mm_x, wy, self.mm_x + self.mm_w, wy)
+        for i, item in enumerate(self.mm_dots):
+            v = pos.get(f"t{i}")
+            if v is None or not v[3]:
+                self._st(item, "hidden")
+                continue
+            X, Y = self.mm_x + round(v[0] * kx), self.mm_y + round(v[1] * ky)
+            big = 2.5 if i == lg.active else 1.6
+            self._co(item, X - big, Y - big * 1.6, X + big, Y)
+            self._st(item, "normal")
+        # Equipos: tanques vivos y vida de cada uno.
+        for team in (0, 1):
+            alive = sum(1 for t in lg.tanks if t.alive and t.team == team)
+            who = "vos" if team == self.me else "rival"
+            self._hud(("team", team), self.team_text[team],
+                      text=f"{who}  ·  {alive} tanque{'s' if alive != 1 else ''}")
+            idx = lg.team_idx[team]
+            for k, (bg, bar) in enumerate(self.team_bars[team]):
+                tk = lg.tanks[idx[k]]
+                w = 70
+                x0 = 14 if team == 0 else self.vw - 14 - w
+                y0 = 36 + k * 11
+                self._co(bg, x0, y0, x0 + w, y0 + 5)
+                frac = max(0, tk.hp) / lg.max_hp if tk.alive else 0
+                self._co(bar, x0, y0, x0 + w * frac, y0 + 5)
+        # Tiempo y viento.
+        if lg.over:
+            timer = ""
+        elif lg.phase == "aim":
+            timer = str(max(0, math.ceil(lg.timer)))
+        elif lg.phase == "retreat":
+            timer = f"retirada {max(0, math.ceil(lg.retreat))}"
+        else:
+            timer = ""
+        col = P_COLOR[lg.turn_team]
+        self._hud("timer", self.timer_text, text=timer,
+                  fill=WARN if lg.phase == "aim" and lg.timer < 6 else col)
+        wind = lg.wind
+        level = max(WIND_ACC) or 1
+        if wind:
+            self._hud("wind", self.wind_text, text="viento")
+            L = 10 + 50 * abs(wind) / level
+            cx, cy = self.vw / 2, self.mm_y + self.mm_h + 62
+            d = 1 if wind > 0 else -1
+            self._co(self.wind_arrow, cx - d * L / 2, cy, cx + d * L / 2, cy)
+            self._st(self.wind_arrow, "normal")
+        else:
+            self._hud("wind", self.wind_text, text="sin viento")
+            self._st(self.wind_arrow, "hidden")
+        # Arma y combustible del equipo en turno.
+        team = lg.turn_team
+        weapon = lg.weapon[team]
+        ammo = lg.ammo[team][weapon]
+        mine = team == self.me
+        if lg.over:
+            wtext, help_text = "", ""
+        else:
+            wtext = WEAPON_NAME[weapon] + ("" if ammo is None else f"  ×{ammo}")
+            if not mine:
+                wtext = f"turno del rival  ·  {wtext}"
+            if weapon == "bombardeo":
+                help_text = "← → mover la mira   ·   Espacio soltar bombas   ·   Shift arma"
+            elif weapon == "mina":
+                help_text = "← → manejar   ·   Espacio dejar mina   ·   Shift arma"
+            else:
+                help_text = "← → manejar   ·   ↑ ↓ ángulo   ·   Espacio cargar y disparar   ·   Shift arma"
+            if not mine or lg.phase != "aim":
+                help_text = ""
+        self._hud("weapon", self.weapon_text, text=wtext, fill=col if mine else DIM)
+        self._hud("help", self.help_text, text=help_text)
+        show_fuel = lg.phase in ("aim", "retreat") and not lg.over
+        w = 90
+        x0, y0 = self.vw / 2 - w / 2, self.vh - 52
+        self._co(self.fuel_bg, x0, y0, x0 + w, y0 + 4)
+        self._co(self.fuel_bar, x0, y0, x0 + w * max(0.0, lg.fuel) / FUEL, y0 + 4)
+        for item in (self.fuel_bg, self.fuel_bar):
+            self._st(item, "normal" if show_fuel else "hidden")
+
+    # --- efectos (en coordenadas del mundo)
+
+    def _add_fx(self, kind, x, y, **kw):
+        self.fx_list.append({"kind": kind, "x": x, "y": y, "born": time.monotonic(), **kw})
+
+    def _draw_fx(self, now):
+        c, s = self.canvas, self.s
+        c.delete("wfx")
+        keep = []
+        for e in self.fx_list:
+            t = now - e["born"]
+            X, Y = self.sx(e["x"]), self.sy(e["y"])
+            kind = e["kind"]
+            if kind == "boom":
+                life = 0.7
+                if t > life:
+                    continue
+                k = t / life
+                r = e["r"] * s
+                if k < 0.35:
+                    rr = r * (0.6 + 1.2 * k)
+                    c.create_oval(X - rr, Y - rr, X + rr, Y + rr, outline="",
+                                  fill=mix("#fff3d6", BG, k / 0.35), tags="wfx")
+                rr = r * (0.8 + 1.4 * k)
+                c.create_oval(X - rr, Y - rr, X + rr, Y + rr, outline=mix(e["col"], BG, k),
+                              width=2, tags="wfx")
+                for vx, vy in e["parts"]:
+                    px = X + vx * t * s
+                    py = Y + (vy * t + 160 * t * t) * s
+                    c.create_line(px, py, px - vx * 0.03 * s, py - vy * 0.03 * s,
+                                  fill=mix(e["col"], BG, k), width=2, tags="wfx")
+            elif kind == "splash":
+                life = 0.9
+                if t > life:
+                    continue
+                k = t / life
+                for vx, vy in e["parts"]:
+                    px = X + vx * t * s
+                    py = Y + (vy * t + 300 * t * t) * s
+                    c.create_oval(px - 1.5, py - 1.5, px + 1.5, py + 1.5, outline="",
+                                  fill=mix(WATER_COLOR, BG, k), tags="wfx")
+            elif kind == "text":
+                life = 1.4
+                if t > life:
+                    continue
+                k = t / life
+                c.create_text(X, Y - 30 * k * s - 20, text=e["text"], fill=mix(e["col"], BG, k * k),
+                              font=(UI, max(9, int(11 * s / 0.62)), "bold"), tags="wfx")
+            elif kind == "dig":
+                life = 0.6
+                if t > life:
+                    continue
+                k = t / life
+                c.create_line(X, Y, self.sx(e["x1"]), self.sy(e["y1"]),
+                              fill=mix("#c8ff6a", BG, k), width=3, tags="wfx")
+            elif kind == "banner":
+                life = 1.6
+                if t > life:
+                    continue
+                k = t / life
+                c.create_text(self.vw / 2, self.vh * 0.36 - 14 * k, text=e["text"],
+                              fill=mix(e["col"], BG, k * k),
+                              font=(UI, max(14, int(20 * s / 0.62)), "bold"), tags="wfx")
+            keep.append(e)
+        self.fx_list = keep
+
+    def effects(self, events):
+        lg = self.logic
+        for ev in events:
+            try:
+                kind = ev[0]
+                if kind == "c":
+                    self._repaint(int(ev[1]), int(ev[2]), int(ev[3]))
+                elif kind == "x":
+                    _, x, y, r = ev
+                    sound.play("boom_huge" if r >= 40 else "boom_big" if r >= 22 else
+                               "boom_small")
+                    rnd = random.Random(x * 31 + y)
+                    parts = [(rnd.uniform(-1, 1) * (60 + 4 * r), rnd.uniform(-1.2, 0.3) *
+                              (60 + 4 * r)) for _ in range(10 + r // 3)]
+                    self._add_fx("boom", x, y, r=r, col="#ffd27a", parts=parts)
+                elif kind == "splash":
+                    sound.play("drop")
+                    rnd = random.Random(int(ev[1]))
+                    parts = [(rnd.uniform(-70, 70), rnd.uniform(-220, -90)) for _ in range(14)]
+                    self._add_fx("splash", ev[1], ev[2], parts=parts)
+                elif kind == "hurt" and 0 <= ev[1] < len(lg.tanks):
+                    tk = lg.tanks[ev[1]]
+                    self._add_fx("text", tk.x, tk.y - 18, text=f"-{ev[2]}",
+                                 col=mix(P_COLOR[tk.team], "#ffffff", 0.3))
+                elif kind == "kill" and 0 <= ev[1] < len(lg.tanks):
+                    sound.play("player_down")
+                elif kind == "fire":
+                    w = ev[2]
+                    sound.play({"perforador": "missile", "mina": "place",
+                                "bombardeo": "alarm"}.get(w, "art_fire"))
+                elif kind == "split":
+                    sound.play("shot_soft")
+                elif kind == "dig":
+                    _, x0, y0, x1, y1 = ev
+                    self._add_fx("dig", x0, y0, x1=x1, y1=y1)
+                elif kind == "beep":
+                    sound.play("mark")
+                elif kind == "weapon":
+                    sound.play("weapon")
+                elif kind == "timeout":
+                    sound.play("ui_back")
+                elif kind == "rise" and ev[2]:
+                    sound.play("alarm")
+                    self._add_fx("banner", 0, 0, text="¡sube el agua!", col=WATER_COLOR)
+                elif kind == "turn":
+                    team = ev[1]
+                    mine = team == self.me
+                    sound.play("go" if mine else "countdown")
+                    self._add_fx("banner", 0, 0, text="tu turno" if mine else "turno del rival",
+                                 col=P_COLOR[team])
+            except (TypeError, ValueError, IndexError, KeyError):
+                continue
+
+    def redraw(self):
+        pass
+
+
+SPEC = GameSpec(
+    id="batallon",
+    name="batallón",
+    blurb="por turnos: 4 tanques por equipo en mapas grandes que se rompen",
+    logic=Logic,
+    view=View,
+    realtime=True,
+    options=[
+        Option("map", "mapa", [("al azar", "azar"), ("montañas", "montañas"),
+                               ("islas", "islas"), ("cavernas", "cavernas"),
+                               ("cañón", "cañón"), ("puentes", "puentes")]),
+        Option("time", "turno", [("30 s", 30), ("45 s", 45), ("60 s", 60)], default=1),
+        Option("hp", "vida", [("100", 100), ("150", 150)]),
+        Option("wind", "viento", [("suave", 1), ("fuerte", 2), ("sin viento", 0)]),
+    ],
+)

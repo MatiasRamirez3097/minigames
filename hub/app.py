@@ -29,9 +29,10 @@ from core.theme import (BG, DIM, F_BIG, F_KEY, F_LOG, F_NAME, F_OPT, F_SCORE,
 from games import BY_ID, GAMES
 from hub.realtime import Runner, action_key
 
-VERSION = "8.0"
+VERSION = "9.0"
 GAME_W, GAME_H = 360, 300      # área mínima de juego; crece con la ventana
-GAME_RESERVE = 112             # alto de lo que va bajo el juego: estado, puntos y ayuda
+GAME_RESERVE = 112
+GAME_KEYS = "1234567890qwe"    # teclas de la lista de juegos (la Q queda al lado del 1)             # alto de lo que va bajo el juego: estado, puntos y ayuda
 F_LIST = (F_OPT[0], 13)   # lista de juegos del selector, un poco más chica que las opciones del menú
 
 
@@ -694,7 +695,7 @@ class App:
             selected = self.is_host and spec is self.spec
             color = P_COLOR[self.me] if selected else (TEXT if self.is_host else DIM)
             if self.is_host:
-                row = self.button(box, str(n % 10), spec.name,
+                row = self.button(box, GAME_KEYS[n - 1], spec.name,
                                   lambda s=spec: self._select_game(s),
                                   anchor="w", color=color, font=F_LIST, pady=(0, 0))
             else:
